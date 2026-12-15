@@ -139,8 +139,18 @@ export function repairPlan(answer: PlanAnswer): PlanDecision {
   return { kind: 'step', title: heading, instruction: charter };
 }
 
+/**
+ * Replaces each padding digit run, and the whitespace around it, with one
+ * space. It splits on the runs instead of matching `\s*` before them: that
+ * pattern retries from every position of a long whitespace run, and validation
+ * reads fields past `MAX_FIELD_CHARS` too.
+ */
 function unpad(text: string): string {
-  return text.replace(/\s*\d{20,}\s*/g, ' ').trim();
+  return text
+    .split(/\d{20,}/)
+    .map((part) => part.trim())
+    .join(' ')
+    .trim();
 }
 
 function deriveTitle(charter: string): string {

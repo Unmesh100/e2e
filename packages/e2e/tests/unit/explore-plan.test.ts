@@ -82,6 +82,20 @@ describe('repairPlan', () => {
     expect(repairPlan(step({ title: 'Tracking', instruction: tracking }))).toEqual({ kind: 'step', title: 'Tracking', instruction: tracking });
   });
 
+  it('strips padding from a runaway field in one pass', () => {
+    // A pattern that reads the whitespace before a digit run retries from every position of a blank field: seconds at this size.
+    const blank = ' \n\t'.repeat(20_000);
+    const digits = '1234567890'.repeat(2);
+    const started = performance.now();
+    expect(PLAN_SCHEMA.safeParse(finish({ summary: blank })).success).toBe(false);
+    expect(repairPlan(step({ title: `${blank}Cart${blank}`, instruction: `${blank}Open the cart${blank}${digits}${blank}and check the total${blank}` }))).toEqual({
+      kind: 'step',
+      title: 'Cart',
+      instruction: 'Open the cart and check the total',
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it('accepts a charter far past the report ceiling and leaves its length to the state', () => {
     const huge = `Open the catalog. ${'Check every price and stock count carefully. '.repeat(120)}`;
     expect(PLAN_SCHEMA.safeParse(step({ title: huge })).success).toBe(true);
