@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReportSystemLoad } from '../../src/report/build.ts';
 import { foldLastRun } from '../../src/report/fold.ts';
-import { reportDocument } from '../helpers/report.ts';
+import { reportAttempt, reportDocument, reportError, reportResult } from '../helpers/report.ts';
 
 const quiet: ReportSystemLoad = { workers: 2, cpus: 4, samples: 3, saturatedPercent: 0, peakCpuPercent: 30, peakEventLoopDelayMs: 5 };
 
@@ -28,5 +28,25 @@ describe('foldLastRun system load', () => {
     expect(foldLastRun(pass('rerun', quiet), pass('first', { ...quiet, samples: 9 })).run.systemLoad).toEqual(quiet);
     expect(foldLastRun(pass('rerun'), pass('first', quiet)).run.systemLoad).toEqual(quiet);
     expect(foldLastRun(pass('rerun'), pass('first')).run).not.toHaveProperty('systemLoad');
+  });
+});
+
+describe('foldLastRun status', () => {
+  it('fails a blocked rerun when a carried test from the previous run failed', () => {
+    const carried = reportResult({
+      id: 'a',
+      testId: 'a',
+      status: 'failed',
+      attempts: [reportAttempt({ status: 'failed', error: reportError() })],
+    });
+    const blocked = reportResult({
+      id: 'b',
+      testId: 'b',
+      status: 'failed',
+      attempts: [reportAttempt({ status: 'failed', error: reportError({ code: 'STEP_BUDGET_EXHAUSTED', message: 'no model calls left' }) })],
+    });
+    const previous = reportDocument({ id: 'run-1', status: 'failed', exitCode: 1, results: [carried] });
+    const rerun = reportDocument({ id: 'run-2', status: 'blocked', exitCode: 1, results: [{ ...carried, selected: false }, blocked] });
+    expect(foldLastRun(rerun, previous).run.status).toBe('failed');
   });
 });

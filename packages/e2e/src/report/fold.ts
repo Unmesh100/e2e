@@ -243,7 +243,7 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     ...current,
     run: {
       ...currentRun,
-      status: carriedFailure && current.run.status === 'passed' ? 'failed' : current.run.status,
+      status: carriedFailure && (current.run.status === 'passed' || current.run.status === 'blocked') ? 'failed' : current.run.status,
       exitCode: carriedFailure && current.run.exitCode === 0 ? 1 : current.run.exitCode,
       startedAt: lastRun.run.startedAt,
       durationMs: runDuration(lastRun.run) + runDuration(current.run),
