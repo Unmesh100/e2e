@@ -9,6 +9,8 @@
  * rerun's reporters as `FinishedRun.lastRun`.
  */
 
+import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
+import type { AgentErrorCode } from '@e2e-dev/core/lib/types';
 import { E2EError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { UNDELIVERED_SKIPS } from '../run/last-run.ts';
 import type { Report1Document as Report, ReportError } from './build.ts';
@@ -131,8 +133,9 @@ export function runDuration(run: ReportRun): number {
  * test another filter kept out of the rerun can have, or the rerun carries
  * a test it owed and never ran, a failure limit's skip among them, or a
  * suite hook failure whose scope it did not run again (`run.carried`). Then
- * the fold fails, since the suite is not known to pass. A carried test the
- * first pass interrupted reached no verdict: it leaves the outcome alone, and
+ * the fold fails, except that a blocked rerun stays blocked if every failure
+ * is blockable and there are no run errors. A carried test the first pass
+ * interrupted reached no verdict: it leaves the outcome alone, and
  * the fold does not read as a pass. The first run's start time and shard
  * (or that it had none) are kept, and so is each row that run gave another
  * shard. A failure of one of those tests appears as a run error. The duration
@@ -175,17 +178,11 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
   const currentGroups = new Map(current.run.serialGroups.map((group) => [group.id, group]));
   // The groups of further repeats a serial member folds in, by the group its rerun result names.
   const absorbed = new Map<string, Set<string>>();
-  let carriedHistoryFailure =
-    (carried?.errors.length ?? 0) > 0 ||
-    [...carriedById.values()].some((result) => result.status !== 'interrupted');
   for (const result of current.run.results) {
     const previous = beforeById.get(result.id);
     if (belongsToOtherShard(result)) {
       if (result.serialGroupId !== undefined) otherShardGroupIds.add(result.serialGroupId);
-      if (previous?.skip?.otherShard === true) {
-        results.push(previous);
-        if (FAILED_STATUSES.has(previous.status)) carriedHistoryFailure = true;
-      }
+      if (previous?.skip?.otherShard === true) results.push(previous);
       if (result.selected !== false && FAILED_STATUSES.has(result.status)) {
         otherShardFailures.push(otherShardFailure(result, currentGroups));
       }
@@ -194,9 +191,7 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     if (result.selected === false) {
       // A row the run before holds a result for has every attempt so far; a carried one only the last run's.
       const held = previous !== undefined && previous.selected !== false ? previous : undefined;
-      const folded = held ?? carriedById.get(result.id) ?? previous ?? result;
-      if (folded !== result && FAILED_STATUSES.has(folded.status)) carriedHistoryFailure = true;
-      results.push(folded);
+      results.push(held ?? carriedById.get(result.id) ?? previous ?? result);
       continue;
     }
     const key = testKey(result);
@@ -207,15 +202,9 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       for (const repeat of extra) if (repeat.serialGroupId !== undefined && repeat.serialGroupId !== result.serialGroupId) groups.add(repeat.serialGroupId);
       if (groups.size > 0) absorbed.set(result.serialGroupId, groups);
     }
-    const folded = foldRerun(result, previous === undefined ? extra : [previous, ...extra]);
-    // A rerun that never reached the test keeps the earlier verdict, which is a carried failure rather than this run's.
-    if (FAILED_STATUSES.has(folded.status) && !FAILED_STATUSES.has(result.status)) carriedHistoryFailure = true;
-    results.push(folded);
+    results.push(foldRerun(result, previous === undefined ? extra : [previous, ...extra]));
   }
-  for (const extra of leftovers.values()) {
-    results.push(...extra);
-    if (extra.some((row) => FAILED_STATUSES.has(row.status))) carriedHistoryFailure = true;
-  }
+  for (const extra of leftovers.values()) results.push(...extra);
 
   const referencedGroups = new Set(results.map((result) => result.serialGroupId));
   const beforeGroups = rowsById(lastRun.run.serialGroups, lastRun.run.carried?.serialGroups ?? []);
@@ -239,11 +228,20 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       otherShardFailures.push(otherShardFailure(row, carriedGroupMap));
     }
   }
-  const carriedErrors = carried?.errors ?? [];
-  const carriedFailure =
-    carriedErrors.length > 0 ||
-    [...carriedById.values()].some((result) => result.status !== 'interrupted') ||
-    results.some((result) => result.selected !== false && FAILED_STATUSES.has(result.status));
+  const errors = [...current.run.errors, ...(carried?.errors ?? []), ...otherShardFailures];
+  const summary = summarizeResults(results, serialGroups);
+  let status = current.run.status;
+  if (status === 'passed' && (errors.length > 0 || summary.failed > 0 || [...carriedById.values()].some((row) => row.status !== 'interrupted'))) {
+    status = 'failed';
+  } else if (status === 'blocked') {
+    const groups = new Map(serialGroups.map((group) => [group.id, group]));
+    const hasNonBlockableFailure = results.some((row) => {
+      if (row.selected === false || !FAILED_STATUSES.has(row.status)) return false;
+      const code = outcome(row, groups).verdict.error?.code;
+      return code === undefined || !BLOCKABLE_CODES.has(code as AgentErrorCode);
+    });
+    if (errors.length > 0 || hasNonBlockableFailure) status = 'failed';
+  }
   // The run that chose the tests decides the shard and merge provenance, so the rerun's own are dropped.
   const { shard: _rerunShard, merge: _rerunMerge, systemLoad: _rerunSystemLoad, ...currentRun } = current.run;
   // A quiet rerun does not hide the load that may have caused the first pass's failures.
@@ -257,17 +255,14 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     ...current,
     run: {
       ...currentRun,
-      status:
-        (current.run.status === 'passed' && carriedFailure) || (current.run.status === 'blocked' && carriedHistoryFailure)
-          ? 'failed'
-          : current.run.status,
-      exitCode: carriedFailure && current.run.exitCode === 0 ? 1 : current.run.exitCode,
+      status,
+      exitCode: status === 'failed' && current.run.exitCode === 0 ? 1 : current.run.exitCode,
       startedAt: lastRun.run.startedAt,
       durationMs: runDuration(lastRun.run) + runDuration(current.run),
       serialGroups,
       results,
-      errors: [...current.run.errors, ...carriedErrors, ...otherShardFailures],
-      summary: summarizeResults(results, serialGroups),
+      errors,
+      summary,
       usage: combineReportUsage(lastRun.run.usage, current.run.usage, results.length),
       filters: lastRun.run.filters,
       changes: lastRun.run.changes,

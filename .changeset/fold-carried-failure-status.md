@@ -2,4 +2,4 @@
 'e2e': patch
 ---
 
-Fix a `--last-failed` rerun that stayed `blocked` in its folded report when a test carried from the previous run had failed. The folded status is now `failed` whenever a carried failure exists, matching the documented contract.
+Fix `--last-failed` so a blocked rerun shows as `failed` in the folded report when it carries a non-blockable failure or a run error. If every failure is blockable and there are no run errors, the report stays `blocked`.
