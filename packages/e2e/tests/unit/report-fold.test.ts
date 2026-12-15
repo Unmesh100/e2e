@@ -32,6 +32,14 @@ describe('foldLastRun system load', () => {
 });
 
 describe('foldLastRun status', () => {
+  const blockable = () =>
+    reportResult({
+      id: 'b',
+      testId: 'b',
+      status: 'failed',
+      attempts: [reportAttempt({ status: 'failed', error: reportError({ code: 'STEP_BUDGET_EXHAUSTED', message: 'no model calls left' }) })],
+    });
+
   it('fails a blocked rerun when a carried test from the previous run failed', () => {
     const carried = reportResult({
       id: 'a',
@@ -39,14 +47,30 @@ describe('foldLastRun status', () => {
       status: 'failed',
       attempts: [reportAttempt({ status: 'failed', error: reportError() })],
     });
-    const blocked = reportResult({
-      id: 'b',
-      testId: 'b',
-      status: 'failed',
-      attempts: [reportAttempt({ status: 'failed', error: reportError({ code: 'STEP_BUDGET_EXHAUSTED', message: 'no model calls left' }) })],
-    });
     const previous = reportDocument({ id: 'run-1', status: 'failed', exitCode: 1, results: [carried] });
-    const rerun = reportDocument({ id: 'run-2', status: 'blocked', exitCode: 1, results: [{ ...carried, selected: false }, blocked] });
+    const rerun = reportDocument({
+      id: 'run-2',
+      status: 'blocked',
+      exitCode: 1,
+      results: [
+        reportResult({
+          id: 'a',
+          testId: 'a',
+          selected: false,
+          status: 'skipped',
+          skip: { cause: 'filtered', reason: 'not selected' },
+          attempts: [],
+        }),
+        blockable(),
+      ],
+      carried: { results: [carried], serialGroups: [], errors: [] },
+    });
     expect(foldLastRun(rerun, previous).run.status).toBe('failed');
+  });
+
+  it('keeps a blocked rerun blocked when only a test it ran itself exhausted its step budget', () => {
+    const previous = reportDocument({ id: 'run-1', status: 'blocked', exitCode: 1, results: [blockable()] });
+    const rerun = reportDocument({ id: 'run-2', status: 'blocked', exitCode: 1, results: [blockable()] });
+    expect(foldLastRun(rerun, previous).run.status).toBe('blocked');
   });
 });

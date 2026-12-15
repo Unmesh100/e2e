@@ -175,11 +175,17 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
   const currentGroups = new Map(current.run.serialGroups.map((group) => [group.id, group]));
   // The groups of further repeats a serial member folds in, by the group its rerun result names.
   const absorbed = new Map<string, Set<string>>();
+  let carriedHistoryFailure =
+    (carried?.errors.length ?? 0) > 0 ||
+    [...carriedById.values()].some((result) => result.status !== 'interrupted');
   for (const result of current.run.results) {
     const previous = beforeById.get(result.id);
     if (belongsToOtherShard(result)) {
       if (result.serialGroupId !== undefined) otherShardGroupIds.add(result.serialGroupId);
-      if (previous?.skip?.otherShard === true) results.push(previous);
+      if (previous?.skip?.otherShard === true) {
+        results.push(previous);
+        if (FAILED_STATUSES.has(previous.status)) carriedHistoryFailure = true;
+      }
       if (result.selected !== false && FAILED_STATUSES.has(result.status)) {
         otherShardFailures.push(otherShardFailure(result, currentGroups));
       }
@@ -188,7 +194,9 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     if (result.selected === false) {
       // A row the run before holds a result for has every attempt so far; a carried one only the last run's.
       const held = previous !== undefined && previous.selected !== false ? previous : undefined;
-      results.push(held ?? carriedById.get(result.id) ?? previous ?? result);
+      const folded = held ?? carriedById.get(result.id) ?? previous ?? result;
+      if (folded !== result && FAILED_STATUSES.has(folded.status)) carriedHistoryFailure = true;
+      results.push(folded);
       continue;
     }
     const key = testKey(result);
@@ -199,9 +207,15 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       for (const repeat of extra) if (repeat.serialGroupId !== undefined && repeat.serialGroupId !== result.serialGroupId) groups.add(repeat.serialGroupId);
       if (groups.size > 0) absorbed.set(result.serialGroupId, groups);
     }
-    results.push(foldRerun(result, previous === undefined ? extra : [previous, ...extra]));
+    const folded = foldRerun(result, previous === undefined ? extra : [previous, ...extra]);
+    // A rerun that never reached the test keeps the earlier verdict, which is a carried failure rather than this run's.
+    if (FAILED_STATUSES.has(folded.status) && !FAILED_STATUSES.has(result.status)) carriedHistoryFailure = true;
+    results.push(folded);
   }
-  for (const extra of leftovers.values()) results.push(...extra);
+  for (const extra of leftovers.values()) {
+    results.push(...extra);
+    if (extra.some((row) => FAILED_STATUSES.has(row.status))) carriedHistoryFailure = true;
+  }
 
   const referencedGroups = new Set(results.map((result) => result.serialGroupId));
   const beforeGroups = rowsById(lastRun.run.serialGroups, lastRun.run.carried?.serialGroups ?? []);
@@ -243,7 +257,10 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     ...current,
     run: {
       ...currentRun,
-      status: carriedFailure && (current.run.status === 'passed' || current.run.status === 'blocked') ? 'failed' : current.run.status,
+      status:
+        (current.run.status === 'passed' && carriedFailure) || (current.run.status === 'blocked' && carriedHistoryFailure)
+          ? 'failed'
+          : current.run.status,
       exitCode: carriedFailure && current.run.exitCode === 0 ? 1 : current.run.exitCode,
       startedAt: lastRun.run.startedAt,
       durationMs: runDuration(lastRun.run) + runDuration(current.run),
