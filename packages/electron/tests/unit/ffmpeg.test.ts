@@ -37,4 +37,35 @@ describe('ensureFfmpeg', () => {
     }
     expect(probes.count).toBe(1);
   });
+
+  it('keeps a shared download running when one caller cancels', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'e2e-electron-ffmpeg-shared-'));
+    let release!: (value: Response) => void;
+    let sawSignal = false;
+    vi.stubGlobal('fetch', async (_url: string, init?: { signal?: AbortSignal }) => {
+      sawSignal ||= init?.signal !== undefined;
+      return await new Promise<Response>((resolve, reject) => {
+        if (init?.signal?.aborted === true) {
+          reject(new DOMException('aborted', 'AbortError'));
+          return;
+        }
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+        release = resolve;
+      });
+    });
+    try {
+      const env = { E2E_BROWSERS_PATH: dir };
+      const cancelled = new AbortController();
+      const first = ensureFfmpeg(env, cancelled.signal).catch((cause: unknown) => cause);
+      const second = ensureFfmpeg(env, new AbortController().signal).catch((cause: unknown) => cause);
+      await vi.waitFor(() => expect(release).toBeDefined());
+      cancelled.abort();
+      expect(await first).toMatchObject({ code: 'CANCELLED' });
+      expect(sawSignal).toBe(false);
+      release(new Response('', { status: 500 }));
+      expect(await second).toMatchObject({ code: 'ELECTRON_INSTALL_FAILED', message: expect.stringContaining('HTTP 500') });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
