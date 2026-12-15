@@ -37,6 +37,16 @@ describe('planSchema', () => {
     expect(noSummary.success).toBe(false);
     expect(noSummary.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['summary']);
   });
+
+  it('rejects a step or assessment that becomes empty after padded digit runs are removed', () => {
+    const digits = '1234567890'.repeat(2);
+    const paddedStep = PLAN_SCHEMA.safeParse(step({ title: digits, instruction: digits }));
+    expect(paddedStep.success).toBe(false);
+    expect(paddedStep.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['instruction']);
+    const paddedSummary = PLAN_SCHEMA.safeParse(finish({ summary: digits }));
+    expect(paddedSummary.success).toBe(false);
+    expect(paddedSummary.error?.issues.map((issue) => issue.path.join('.'))).toEqual(['summary']);
+  });
 });
 
 describe('repairPlan', () => {

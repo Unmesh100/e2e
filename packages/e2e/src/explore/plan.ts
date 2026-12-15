@@ -52,10 +52,10 @@ export function planSchema(options: { readonly skip: boolean }) {
     })
     .superRefine((value, context) => {
       if (value.decision === 'step') {
-        if (`${value.title}${value.instruction}`.trim() === '') {
+        if (`${unpad(value.title)}${unpad(value.instruction)}`.trim() === '') {
           context.addIssue({ code: 'custom', path: ['instruction'], message: 'a step needs a concrete instruction' });
         }
-      } else if (value.summary.trim().length < MIN_SUMMARY_CHARS) {
+      } else if (unpad(value.summary).length < MIN_SUMMARY_CHARS) {
         context.addIssue({ code: 'custom', path: ['summary'], message: 'finishing needs an overall assessment' });
       }
     });
