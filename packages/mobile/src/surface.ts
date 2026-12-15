@@ -930,20 +930,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const recording: ScreenRecording = { kind: 'screen', absolute, startedAt: new Date().toISOString() };
     this.recording = recording;
     handle.recordings.push(recording);
-    const started = await this.command(
-      'start video recording',
-      // The whole screen: an app scope refuses to start while no app is open, before `app.open()` and after `closeApp()`.
-      (client) =>
-        client.recording.record({
-          ...this.selection(),
-          action: 'start',
-          path: absolute,
-          quality: 'medium',
-          recordingScope: 'device',
-          ...(this.hideTouches ? { hideTouches: true } : {}),
-        }),
-      operation.signal,
-    );
+    let dispatched = false;
+    let started: Awaited<ReturnType<AgentDeviceClient['recording']['record']>>;
+    try {
+      started = await this.command(
+        'start video recording',
+        // The whole screen: an app scope refuses to start while no app is open, before `app.open()` and after `closeApp()`.
+        (client) => {
+          dispatched = true;
+          return client.recording.record({
+            ...this.selection(),
+            action: 'start',
+            path: absolute,
+            quality: 'medium',
+            recordingScope: 'device',
+            ...(this.hideTouches ? { hideTouches: true } : {}),
+          });
+        },
+        operation.signal,
+      );
+    } catch (cause) {
+      // A call never dispatched, or one the device refused while the caller was
+      // live, cannot have started a recording. Only a timeout or cancellation
+      // after dispatch may have left the device recording, so keep that one
+      // marked for `close` and a later stop.
+      if (!dispatched || !operation.signal.aborted) {
+        if (this.recording === recording) this.recording = undefined;
+        const index = handle.recordings.indexOf(recording);
+        if (index !== -1) handle.recordings.splice(index, 1);
+      }
+      throw cause;
+    }
     // The device confirmed: it is recording from about now.
     recording.startedAt = new Date().toISOString();
     recording.recordOnlySession = 'recordOnlySession' in started && started.recordOnlySession === true;

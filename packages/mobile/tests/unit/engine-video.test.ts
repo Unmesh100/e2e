@@ -279,6 +279,41 @@ describe('video', () => {
     expect(h.fake.lastArgs('recording.record')).toEqual({ ...selection, action: 'stop' });
   });
 
+  it('forgets a start the device refused, and starts a later recording', async () => {
+    const h = harness();
+    let failStart = true;
+    h.fake.respond('recording.record', (args) => {
+      const { action, path: file } = args as { action: 'start' | 'stop'; path?: string };
+      if (action === 'start') {
+        if (failStart) {
+          failStart = false;
+          throw new Error('recorder unavailable');
+        }
+        return { recording: 'started', outPath: file, sessionStateDir: '/tmp', showTouches: true };
+      }
+      writeFileSync(requested(h), 'mp4 bytes');
+      return { recording: 'stopped', outPath: requested(h), artifacts: [], durationMs: 1, showTouches: true };
+    });
+    await openHandle(h);
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow('recorder unavailable');
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([]);
+    await h.handle.artifacts!.startVideo!(operation());
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
+    expect(records(h)).toHaveLength(3);
+  });
+
+  it('forgets a start whose signal was already aborted', async () => {
+    const h = harness();
+    recorder(h);
+    await openHandle(h);
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(h.handle.artifacts!.startVideo!(operation(aborted.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(records(h)).toHaveLength(0);
+    await expect(h.handle.artifacts!.startVideo!(operation())).resolves.toBeUndefined();
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
+  });
+
   it('draws the touch indicator only when videoTouches is true', async () => {
     const h = harness({ videoTouches: true });
     recorder(h);
