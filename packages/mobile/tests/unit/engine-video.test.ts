@@ -279,27 +279,103 @@ describe('video', () => {
     expect(h.fake.lastArgs('recording.record')).toEqual({ ...selection, action: 'stop' });
   });
 
-  it('forgets a start the device refused, and starts a later recording', async () => {
-    const h = harness();
+  /** How agent-device's daemon answers a stop when the session holds no recording. */
+  const noActiveRecording = () => new AppError('INVALID_ARGS', 'no active recording');
+  /** The client's transport gave up on a request it had sent: the daemon never answered, and may still be starting the recorder. */
+  const timedOutAfterSend = () => new AppError('COMMAND_FAILED', 'Daemon request timed out', { reason: 'daemon_transport_timeout', daemonRequestSent: true });
+  /**
+   * A device whose first start fails with `failure()`, recording or not as
+   * `adopted` says, and whose later starts succeed. A stop answers as the
+   * daemon does: the file when it holds a recording, a refusal when not.
+   */
+  const failingFirstStart = (h: Harness, failure: () => Error, adopted: boolean) => {
+    let live = false;
     let failStart = true;
     h.fake.respond('recording.record', (args) => {
       const { action, path: file } = args as { action: 'start' | 'stop'; path?: string };
-      if (action === 'start') {
-        if (failStart) {
-          failStart = false;
-          throw new Error('recorder unavailable');
-        }
-        return { recording: 'started', outPath: file, sessionStateDir: '/tmp', showTouches: true };
+      if (action === 'stop') {
+        if (!live) throw noActiveRecording();
+        live = false;
+        writeFileSync(requested(h), 'mp4 bytes');
+        return { recording: 'stopped', outPath: requested(h), artifacts: [], durationMs: 1, showTouches: true };
       }
-      writeFileSync(requested(h), 'mp4 bytes');
-      return { recording: 'stopped', outPath: requested(h), artifacts: [], durationMs: 1, showTouches: true };
+      if (failStart) {
+        failStart = false;
+        live = adopted;
+        throw failure();
+      }
+      live = true;
+      return { recording: 'started', outPath: file, sessionStateDir: '/tmp', showTouches: true };
     });
+  };
+  const stopCalls = (h: Harness) => h.fake.calls.filter((call) => call.method === 'recording.record' && (call.args as { action: string }).action === 'stop');
+
+  it('forgets a start the device refused once a stop finds nothing recording, and starts a later recording', async () => {
+    const h = harness();
+    failingFirstStart(h, () => new AppError('COMMAND_FAILED', 'recorder unavailable'), false);
     await openHandle(h);
     await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow('recorder unavailable');
+    // The stop core sends after a failed start asks the device, which confirms the refusal.
     expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([]);
+    expect(stopCalls(h)).toHaveLength(1);
     await h.handle.artifacts!.startVideo!(operation());
     expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
-    expect(records(h)).toHaveLength(3);
+    expect(records(h)).toHaveLength(4);
+    // Nothing is left marked for the handle's close to stop.
+    await h.handle.dispose(cleanup());
+    expect(records(h)).toHaveLength(4);
+  });
+
+  it('forgets a start whose request never left the client, with no stop spent on it', async () => {
+    const h = harness();
+    failingFirstStart(h, () => new AppError('COMMAND_FAILED', 'Failed to communicate with daemon', { reason: 'daemon_transport_failure', daemonRequestSent: false }), false);
+    await openHandle(h);
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow('Failed to communicate with daemon');
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([]);
+    expect(stopCalls(h)).toHaveLength(0);
+    await h.handle.artifacts!.startVideo!(operation());
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
+  });
+
+  it.each([
+    ['the daemon failed after it adopted the recording', () => new AppError('COMMAND_FAILED', "ENOENT: no such file or directory, mkdir '/state/sessions/default'")],
+    ['the request timed out after it was sent', timedOutAfterSend],
+  ])('stops a recording the device began when its start failed with a live signal: %s', async (_why, failure) => {
+    const h = harness();
+    failingFirstStart(h, failure, true);
+    await openHandle(h);
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    // Still marked: a second recording cannot start over the one the device may hold.
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
+    expect(h.fake.lastArgs('recording.record')).toEqual({ platform: 'ios', action: 'stop' });
+    // Stopped, so the recorder is free again.
+    await h.handle.artifacts!.startVideo!(operation());
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([fileSegment]);
+
+    // The handle's close stops one no caller stopped.
+    const closed = harness();
+    failingFirstStart(closed, failure, true);
+    await openHandle(closed);
+    await expect(closed.handle.artifacts!.startVideo!(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await closed.handle.dispose(cleanup());
+    expect(stopCalls(closed)).toHaveLength(1);
+  });
+
+  it('keeps a start that timed out after it was sent marked while a stop finds nothing recording yet', async () => {
+    const h = harness();
+    failingFirstStart(h, timedOutAfterSend, false);
+    await openHandle(h);
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow('Daemon request timed out');
+    // The daemon never answered the start, so it may land after this stop: the stop proves nothing.
+    await expect(h.handle.artifacts!.stopVideo!(operation())).rejects.toThrow('no active recording');
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await h.handle.dispose(cleanup());
+    expect(stopCalls(h)).toHaveLength(2);
+    // Still unconfirmed at close, so the next handle resets the session before it opens.
+    const closes = h.fake.methods().filter((method) => method === 'sessions.close').length;
+    await h.open({ signal: operation().signal });
+    expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(closes + 1);
   });
 
   it('forgets a start whose signal was already aborted', async () => {

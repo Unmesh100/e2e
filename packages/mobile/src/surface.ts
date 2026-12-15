@@ -46,7 +46,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { appNotInstalled, isAppNotRunning, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
+import { appNotInstalled, daemonRequestSent, isAppNotRunning, isNoActiveRecording, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -344,6 +344,13 @@ interface ScreenRecording {
   written?: string;
   /** Whether the start made a session of its own, which the stop ends: a stop after an Android reboot does not say so. */
   recordOnlySession?: boolean;
+  /**
+   * Set when the start settled with a failure instead of being abandoned. The
+   * device may have begun recording before the step that failed, so the
+   * recording stays marked; a stop the device then answers with
+   * `no active recording` confirms it refused.
+   */
+  startFailed?: boolean;
   /** Shared finalization survives a caller's cancelled wait, including its successful result. */
   stopping?: Promise<void> | undefined;
 }
@@ -950,15 +957,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         operation.signal,
       );
     } catch (cause) {
-      // A call never dispatched, or one the device refused while the caller was
-      // live, cannot have started a recording. Only a timeout or cancellation
-      // after dispatch may have left the device recording, so keep that one
-      // marked for `close` and a later stop.
-      if (!dispatched || !operation.signal.aborted) {
+      const sent = daemonRequestSent(cause);
+      if (!dispatched || sent === false) {
+        // Nothing reached the device, so there is no recording to stop.
         if (this.recording === recording) this.recording = undefined;
         const index = handle.recordings.indexOf(recording);
         if (index !== -1) handle.recordings.splice(index, 1);
+      } else if (!operation.signal.aborted && sent === undefined) {
+        // The start settled with a failure, which is not proof the device
+        // refused: its daemon adopts the native recording before steps that
+        // can still fail. A stop settles which it was.
+        recording.startFailed = true;
       }
+      // A dispatched start stays marked for `close` and a later stop: one
+      // abandoned to a timeout or a cancellation may yet land.
       throw cause;
     }
     // The device confirmed: it is recording from about now.
@@ -1000,6 +1012,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (this.recording === video) this.recording = undefined;
         if (video.recordOnlySession === true || exported?.recordOnlySession === true) this.screenReplaced();
       }, (cause: unknown) => {
+        // A failed start with nothing to stop was a refusal: forgotten, so the next start is not refused for it.
+        if (video.startFailed === true && isNoActiveRecording(cause)) {
+          if (this.recording === video) this.recording = undefined;
+          return;
+        }
         video.stopping = undefined;
         throw cause;
       }));

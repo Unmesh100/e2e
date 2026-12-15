@@ -2,4 +2,4 @@
 '@e2e-dev/mobile': patch
 ---
 
-Fix `startVideo` leaving the handle marked as recording after the device refused the start or the call was already cancelled, which made every later `startVideo` fail with `a video is already recording`.
+Fix `screen.startRecording()` and the test's `video` failing with `a video is already recording` for the rest of the test after the device refused to start a recording. A recording the device may have started anyway is still stopped when the test ends.

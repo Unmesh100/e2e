@@ -346,6 +346,32 @@ export function isShortLivedClaim(error: unknown): boolean {
   return typeof session === 'string' && session.startsWith(TRANSIENT_HOLDER);
 }
 
+/**
+ * Whether a translated command reached the agent-device daemon, as the
+ * client's transport reports it in `details.daemonRequestSent`: `false` when
+ * the request never left this process, `true` when it was sent and the
+ * transport then failed or timed out with no answer. `undefined` for any
+ * other failure, the daemon's own answer included: only the transport sets
+ * the key.
+ */
+export function daemonRequestSent(error: unknown): boolean | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const sent = details(error.cause).daemonRequestSent;
+  return typeof sent === 'boolean' ? sent : undefined;
+}
+
+/**
+ * True for a translated `record` stop the agent-device daemon refused because
+ * it holds no recording for the session: `INVALID_ARGS` with the message
+ * `no active recording` (0.22.0), which carries no `details.reason` to read
+ * instead.
+ */
+export function isNoActiveRecording(error: unknown): boolean {
+  if (!(error instanceof Error) || !isAgentDeviceError(error.cause)) return false;
+  const { code, message: text } = normalizeAgentDeviceError(error.cause);
+  return code === 'INVALID_ARGS' && /\bno active recording\b/i.test(text);
+}
+
 /** Whether agent-device refused a command (an `open`, or the `settings.update` of a permission or clear-state wrap) because no installed app matches: `APP_NOT_INSTALLED`. */
 function notInstalledCause(cause: unknown): boolean {
   return isAgentDeviceError(cause) && normalizeAgentDeviceError(cause).code === 'APP_NOT_INSTALLED';
