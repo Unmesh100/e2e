@@ -104,6 +104,13 @@ describe('vision', () => {
     expect(requests[0]?.state).toMatchObject({ elements: [], page: { text: '' } });
     expect(requests[0]?.files.map((file) => file.mediaType)).toEqual(['image/png']);
   });
+  it('does not fall back to the tree for a vision-only assert when pixels are withheld', async () => {
+    const { model, requests } = scriptedDecision(() => ({ choice: 'holds' }));
+    const fixture = context({ kind: 'assert', tree: BUTTONS, observation: { pixelsWithheld: 'UNSUPPORTED_CAPABILITY' }, vision: 'only' });
+    const verdict = await decisionExecutor({ model, vision: true }).runStep(fixture.ctx);
+    expect(verdict).toMatchObject({ status: 'failed', errorCode: 'ASSERTION_INCONCLUSIVE' });
+    expect(requests).toEqual([]);
+  });
   it('rejects a non-boolean vision option', () => {
     const { model } = scriptedDecision(() => ({ choice: 'done' }));
     expect(() => decisionExecutor({ model, vision: 'only' as never })).toThrow(invalidConfig('vision'));

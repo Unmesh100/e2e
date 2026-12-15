@@ -163,8 +163,8 @@ class Step {
   /** An assertion: one verdict on the current screen. */
   private async judge(): Promise<StepVerdict> {
     const { path, space, screenshot } = await this.view(true);
-    // `vision: 'only'` judges the pixels alone, tree or no tree; without granted pixels the tree still decides.
-    const pixelsOnly = this.ctx.step.vision === 'only' && screenshot !== undefined;
+    const pixelsOnly = this.ctx.step.vision === 'only';
+    if (pixelsOnly && screenshot === undefined) return inconclusive('The assertion asked to judge the pixels alone, but no screenshot is available.');
     if (space === undefined && !pixelsOnly) return inconclusive('A complete semantic observation is required.');
     const answers = await this.ask(assertionRequest(this.ctx.step.instruction, path, pixelsOnly ? undefined : space, screenshot));
     if (answers === undefined) return blocked(this.budgetMessage());
