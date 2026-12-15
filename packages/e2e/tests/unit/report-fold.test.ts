@@ -65,6 +65,26 @@ describe('foldLastRun status', () => {
     expect(foldLastRun(rerun, previous).run).toMatchObject({ status: expected, exitCode: 1, summary: { failed: 2 } });
   });
 
+  it('fails a budget-blocked rerun that filters out a test skipped by --max-failures', () => {
+    const failed = reportResult({ id: 'b', testId: 'b', status: 'failed', attempts: [reportAttempt({ status: 'failed', error: reportError() })] });
+    const skipped = reportResult({
+      id: 'a',
+      testId: 'a',
+      status: 'skipped',
+      skip: { cause: 'failure-limit', reason: 'run stopped after 1 failure (--max-failures 1)' },
+      attempts: [],
+    });
+    const previous = reportDocument({ status: 'failed', exitCode: 1, results: [failed, skipped] });
+    const rerun = reportDocument({
+      id: 'run-2',
+      status: 'blocked',
+      exitCode: 1,
+      results: [blocked, { ...skipped, selected: false, skip: { cause: 'filtered', reason: 'not selected' } }],
+      carried: { results: [skipped], serialGroups: [], errors: [] },
+    });
+    expect(foldLastRun(rerun, previous).run).toMatchObject({ status: 'failed', exitCode: 1, summary: { failed: 1, skipped: 1 } });
+  });
+
   it('fails a blocked rerun with a carried suite hook error', () => {
     const error = reportError({ phase: 'afterAll' });
     const previous = reportDocument({ status: 'failed', exitCode: 1, results: [blocked], errors: [error] });

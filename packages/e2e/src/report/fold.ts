@@ -134,8 +134,9 @@ export function runDuration(run: ReportRun): number {
  * a test it owed and never ran, a failure limit's skip among them, or a
  * suite hook failure whose scope it did not run again (`run.carried`). Then
  * the fold fails, except that a blocked rerun stays blocked if every failure
- * is blockable and there are no run errors. A carried test the first pass
- * interrupted reached no verdict: it leaves the outcome alone, and
+ * is blockable and there are no run errors or carried skips for tests the
+ * run still owes. A test interrupted on the first pass reached no verdict,
+ * so carrying it leaves the outcome alone, and
  * the fold does not read as a pass. The first run's start time and shard
  * (or that it had none) are kept, and so is each row that run gave another
  * shard. A failure of one of those tests appears as a run error. The duration
@@ -240,7 +241,8 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       const code = outcome(row, groups).verdict.error?.code;
       return code === undefined || !BLOCKABLE_CODES.has(code as AgentErrorCode);
     });
-    if (errors.length > 0 || hasNonBlockableFailure) status = 'failed';
+    const hasUndeliveredSkip = carried?.results.some((row) => row.status === 'skipped' && unreached(row));
+    if (errors.length > 0 || hasNonBlockableFailure || hasUndeliveredSkip) status = 'failed';
   }
   // The run that chose the tests decides the shard and merge provenance, so the rerun's own are dropped.
   const { shard: _rerunShard, merge: _rerunMerge, systemLoad: _rerunSystemLoad, ...currentRun } = current.run;
