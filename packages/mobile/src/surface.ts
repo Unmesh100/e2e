@@ -345,10 +345,10 @@ interface ScreenRecording {
   /** Whether the start made a session of its own, which the stop ends: a stop after an Android reboot does not say so. */
   recordOnlySession?: boolean;
   /**
-   * Set when the start settled with a failure instead of being abandoned. The
-   * device may have begun recording before the step that failed, so the
-   * recording stays marked; a stop the device then answers with
-   * `no active recording` confirms it refused.
+   * Set when the daemon answered the start with a failure, not when the start
+   * was abandoned or its reply was lost. The device may have begun recording
+   * before the step that failed, so the recording stays marked; a stop the
+   * device then answers with `no active recording` confirms it refused.
    */
   startFailed?: boolean;
   /** Shared finalization survives a caller's cancelled wait, including its successful result. */
@@ -964,13 +964,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         const index = handle.recordings.indexOf(recording);
         if (index !== -1) handle.recordings.splice(index, 1);
       } else if (!operation.signal.aborted && sent === undefined) {
-        // The start settled with a failure, which is not proof the device
-        // refused: its daemon adopts the native recording before steps that
-        // can still fail. A stop settles which it was.
+        // The daemon answered the start with a failure, which is not proof
+        // the device refused: it adopts the native recording before steps
+        // that can still fail. A stop settles which it was.
         recording.startFailed = true;
       }
       // A dispatched start stays marked for `close` and a later stop: one
-      // abandoned to a timeout or a cancellation may yet land.
+      // abandoned to a timeout, a cancellation or an unread reply may yet land.
       throw cause;
     }
     // The device confirmed: it is recording from about now.

@@ -284,6 +284,15 @@ describe('video', () => {
   /** The client's transport gave up on a request it had sent: the daemon never answered, and may still be starting the recorder. */
   const timedOutAfterSend = () => new AppError('COMMAND_FAILED', 'Daemon request timed out', { reason: 'daemon_transport_timeout', daemonRequestSent: true });
   /**
+   * Failures agent-device 0.22.0 raises for a request it had sent, with no
+   * `daemonRequestSent` on them: a reply it could not read or parse, which it
+   * stamps `dispatched: 'no'` for a `record`, and a request it cancelled
+   * after writing it.
+   */
+  const replyUnread = () => new AppError('COMMAND_FAILED', 'Failed to read daemon response', { reason: 'daemon_response_read_failure', dispatched: 'no' });
+  const replyInvalid = () => new AppError('COMMAND_FAILED', 'Invalid daemon response', { reason: 'daemon_response_invalid', dispatched: 'no' });
+  const cancelledAfterSend = () => new AppError('COMMAND_FAILED', 'request canceled', { reason: 'request_canceled', dispatched: 'unknown' });
+  /**
    * A device whose first start fails with `failure()`, recording or not as
    * `adopted` says, and whose later starts succeed. A stop answers as the
    * daemon does: the file when it holds a recording, a refusal when not.
@@ -340,6 +349,7 @@ describe('video', () => {
   it.each([
     ['the daemon failed after it adopted the recording', () => new AppError('COMMAND_FAILED', "ENOENT: no such file or directory, mkdir '/state/sessions/default'")],
     ['the request timed out after it was sent', timedOutAfterSend],
+    ['the reply to a sent request could not be read', replyUnread],
   ])('stops a recording the device began when its start failed with a live signal: %s', async (_why, failure) => {
     const h = harness();
     failingFirstStart(h, failure, true);
@@ -362,11 +372,16 @@ describe('video', () => {
     expect(stopCalls(closed)).toHaveLength(1);
   });
 
-  it('keeps a start that timed out after it was sent marked while a stop finds nothing recording yet', async () => {
+  it.each([
+    ['the request timed out', timedOutAfterSend, 'Daemon request timed out'],
+    ['the reply could not be read', replyUnread, 'Failed to read daemon response'],
+    ['the reply was not valid', replyInvalid, 'Invalid daemon response'],
+    ['the request was cancelled after it was written', cancelledAfterSend, 'request canceled'],
+  ])('keeps a start left unanswered after it was sent marked while a stop finds nothing recording yet: %s', async (_why, failure, message) => {
     const h = harness();
-    failingFirstStart(h, timedOutAfterSend, false);
+    failingFirstStart(h, failure, false);
     await openHandle(h);
-    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow('Daemon request timed out');
+    await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toThrow(message);
     // The daemon never answered the start, so it may land after this stop: the stop proves nothing.
     await expect(h.handle.artifacts!.stopVideo!(operation())).rejects.toThrow('no active recording');
     await expect(h.handle.artifacts!.startVideo!(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });

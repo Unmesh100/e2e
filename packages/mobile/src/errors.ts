@@ -347,17 +347,27 @@ export function isShortLivedClaim(error: unknown): boolean {
 }
 
 /**
+ * The `details.reason` the client's transport fails a request with after
+ * sending it, when the daemon's reply could not be read or parsed. agent-device
+ * 0.22.0 leaves `details.daemonRequestSent` off both.
+ */
+const UNREAD_REPLY_REASONS: ReadonlySet<string> = new Set(['daemon_response_read_failure', 'daemon_response_invalid']);
+
+/**
  * Whether a translated command reached the agent-device daemon, as the
- * client's transport reports it in `details.daemonRequestSent`: `false` when
- * the request never left this process, `true` when it was sent and the
- * transport then failed or timed out with no answer. `undefined` for any
- * other failure, the daemon's own answer included: only the transport sets
- * the key.
+ * client's transport reports it: `false` when the request never left this
+ * process, `true` when it was sent and no usable answer came back, so the
+ * command may still take effect. Sent is `details.daemonRequestSent: true`, a
+ * reply the transport could not read or parse, or `details.dispatched:
+ * 'unknown'`. `undefined` for any other failure, the daemon's own answer
+ * included. `dispatched: 'no'` proves nothing here: the client stamps it on a
+ * sent `record`, a command that does not act on the app.
  */
 export function daemonRequestSent(error: unknown): boolean | undefined {
   if (!(error instanceof Error)) return undefined;
-  const sent = details(error.cause).daemonRequestSent;
-  return typeof sent === 'boolean' ? sent : undefined;
+  const { daemonRequestSent: sent, reason, dispatched } = details(error.cause);
+  if (typeof sent === 'boolean') return sent;
+  return dispatched === 'unknown' || (typeof reason === 'string' && UNREAD_REPLY_REASONS.has(reason)) ? true : undefined;
 }
 
 /**
