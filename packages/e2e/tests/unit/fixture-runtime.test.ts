@@ -705,7 +705,12 @@ describe('app steering hooks', () => {
     }
     expect(openApp).not.toHaveBeenCalled();
     await fixtures.app.open({ timeout: 123, restart: true });
-    expect(openApp).toHaveBeenCalledWith({ restart: true }, expect.objectContaining({ timeoutMs: 123 }));
+    expect(openApp).toHaveBeenCalledOnce();
+    const call = openApp.mock.calls[0];
+    expect(call?.[0]).toEqual({ restart: true });
+    // The operation budget starts when app.open() runs, so the engine can see a millisecond less.
+    expect(call?.[1].timeoutMs).toBeGreaterThan(100);
+    expect(call?.[1].timeoutMs).toBeLessThanOrEqual(123);
   });
 
   it('rejects a path from JavaScript without dispatching it or echoing credentials', async () => {
