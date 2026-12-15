@@ -45,6 +45,13 @@ function encodesVp9(executable: string): boolean {
   return result.status === 0 && result.stdout.includes('libvpx-vp9');
 }
 
+/**
+ * How long one download may take. It is the shared transfer's own deadline,
+ * since no caller's signal reaches it: a stalled one must fail and clear
+ * `downloading`, or every later recording in the worker would join it.
+ */
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+
 /** One download per process, shared by attempts that start recording together. */
 let downloading: Promise<string> | undefined;
 
@@ -75,12 +82,14 @@ async function download(platform: string, sha256: string, target: string): Promi
   const url = `https://github.com/eugeneware/ffmpeg-static/releases/download/${BUILD}/ffmpeg-${platform}.gz`;
   const failed = (why: string, cause?: unknown): InfrastructureError =>
     new InfrastructureError('ELECTRON_INSTALL_FAILED', `downloading ffmpeg for video recording from ${url} failed: ${why}; set E2E_FFMPEG_PATH to an ffmpeg with libvpx-vp9`, { cause });
+  const deadline = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   let archive: Buffer;
   try {
-    const response = await fetch(url, { redirect: 'follow' });
+    const response = await fetch(url, { redirect: 'follow', signal: deadline });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     archive = Buffer.from(await response.arrayBuffer());
   } catch (cause) {
+    if (deadline.aborted) throw failed(`it took longer than ${String(DOWNLOAD_TIMEOUT_MS / 1000)} seconds`, cause);
     throw failed(cause instanceof Error ? cause.message : String(cause), cause);
   }
   const actual = createHash('sha256').update(archive).digest('hex');
