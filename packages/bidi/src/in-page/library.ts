@@ -44,7 +44,7 @@ export function createPageLibrary(deps: PageLibraryDeps) {
   // A form answers `children` with its control of that name, so walks ask the prototype's own getter.
   const elementChildren = typeof Element === 'function' ? Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get : undefined;
   const childrenOf = (parent: Element | ShadowRoot): HTMLCollection =>
-    elementChildren !== undefined && typeof Element === 'function' && parent instanceof Element ? (elementChildren.call(parent) as HTMLCollection) : parent.children;
+    elementChildren !== undefined && parent instanceof Element ? (elementChildren.call(parent) as HTMLCollection) : parent.children;
   const collectRoots = (): (Document | ShadowRoot)[] => {
     const roots: (Document | ShadowRoot)[] = [document];
     const visit = (root: Document | ShadowRoot): void => {

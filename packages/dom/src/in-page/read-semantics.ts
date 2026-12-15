@@ -1677,6 +1677,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     }
   };
 
+  // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
+  const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
+  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
+    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
+
   /** Attributes that name an element rather than describe where it sits. */
   const NAMING_ATTRIBUTES = [options.testIdAttribute, 'name'];
 
@@ -1688,11 +1693,6 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * are deliberately absent: a framework that mints them per render
    * (`#firstName-aepj7PyFWSmXAkB8bb91h`) would make every selector single-use.
    */
-  // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
-  const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
-  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
-    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
-
   const namedSelectorOf = (el: Element): string | null => {
     for (const attribute of NAMING_ATTRIBUTES) {
       const value = el.getAttribute(attribute);
