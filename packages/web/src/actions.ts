@@ -581,7 +581,10 @@ export function classifyActionError(rawCause: unknown, action: LocatorAction): E
     const shown = isPwTimeout(rawCause) ? roundTimeoutHeadline(text) : text;
     return new EngineError('NOT_ACTIONABLE', actionabilitySummary(shown, action), { retryable: false, cause });
   }
-  if (/not an? <?(input|checkbox|radio|select)|not editable|not checkable/i.test(text)) {
+  if (/non-multiple file input can only accept single file/i.test(text)) {
+    return new TestError('INVALID_ARGUMENT', text, cause === undefined ? {} : { cause });
+  }
+  if (/not an? <?(input|checkbox|radio|select)|not editable|not checkable|input of type "[^"]+" cannot be filled|cannot type text into input\[type=[^\]]+\]/i.test(text)) {
     return new EngineError('NOT_ACTIONABLE', text, { retryable: false, cause });
   }
   return new EngineError('ENGINE_FAILURE', text, { retryable: false, cause });

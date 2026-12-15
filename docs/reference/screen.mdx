@@ -1134,6 +1134,10 @@ await screen.getByLabel('Password').fill(credentials.user('member').password);
 
 A `Secret` is never logged, reported, or sent to a model.
 
+| Throws | When |
+| --- | --- |
+| `ACTION_FAILED` | The element cannot be filled, such as a checkbox, radio, or number input given non-numeric text. |
+
 <Note>
 `fill` sets the value directly and fires no key events. An autocomplete, a
 search-as-you-type box, or a masked input wired to `keydown` or `keyup`
@@ -1296,7 +1300,7 @@ Web only. A path resolves from the project root. Pass a plain object with only t
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | A blank or missing path, a path under a directory the runner cannot search, an invalid payload, mixed paths and payloads, or payloads totaling 50 MiB or more. |
+| `INVALID_ARGUMENT` | A blank or missing path, a path under a directory the runner cannot search, an invalid payload, mixed paths and payloads, payloads totaling 50 MiB or more, or more than one file for an input without `multiple`. |
 | `UNSUPPORTED_CAPABILITY` | On a device, or for payloads on an engine that does not declare `setInputFilePayloads`. |
 | `ACTION_FAILED` | A button that opens no file chooser. |
 

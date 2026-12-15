@@ -85,6 +85,18 @@ describe('classifyActionError', () => {
     expect(classifyActionError(new Error(text), TAP)).toMatchObject({ code, retryable });
   });
 
+  it.each([
+    'Input of type "checkbox" cannot be filled',
+    'Cannot type text into input[type=number]',
+  ])('maps the element refusing the fill "%s" to NOT_ACTIONABLE', (text) => {
+    expect(classifyActionError(new Error(text), { kind: 'fill', value: 'x', sensitive: false })).toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
+  });
+
+  it('maps too many files for a single-file input to INVALID_ARGUMENT', () => {
+    const error = classifyActionError(new Error('Non-multiple file input can only accept single file'), { kind: 'setInputFiles', paths: [UPLOAD, UPLOAD] });
+    expect(error).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test' });
+  });
+
   it('maps a timeout whose log ends before the dispatch to NOT_ACTIONABLE', () => {
     const error = classifyActionError(pwTimeout(PRE_DISPATCH_LOG), TAP);
     expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });

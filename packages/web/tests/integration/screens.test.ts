@@ -85,6 +85,11 @@ describe('screens', () => {
         response.end('a,b\n');
         return;
       }
+      if (request.url === '/no-content') {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
       if (request.url === '/held') {
         held.push(() => {
           response.writeHead(200, { 'content-type': 'text/html' });
@@ -409,6 +414,12 @@ describe('screens', () => {
         code: 'ACTION_FAILED',
         message: expect.stringContaining(`navigation failed: a route aborted the request for ${url}/aborted`),
       });
+    });
+  });
+
+  it.each(['/no-content', '/export'])('classifies a navigation the page ended at %s as ACTION_FAILED', async (route) => {
+    await withHandle(async ({ browser }) => {
+      await expect(browser.goto(route)).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('navigation failed') });
     });
   });
 

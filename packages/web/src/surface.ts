@@ -656,6 +656,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           ? "the browser is offline (context.setNetwork('offline'))"
           : undefined;
       if (reason !== undefined) throw new TestError('ACTION_FAILED', `navigation failed: ${reason}: ${message(cause)}`, { cause });
+      // A document the page ended itself: a 204 No Content aborts the navigation, and a response that starts a download cannot be loaded as a page.
+      if (/net::ERR_ABORTED|Download is starting/i.test(message(cause))) {
+        throw new TestError('ACTION_FAILED', `navigation failed: ${message(cause)}`, { cause });
+      }
       if (options.openPage === true) {
         const unreachable = unreachableReason(cause);
         if (unreachable !== undefined) throw new EngineError('APP_UNREACHABLE', unreachable, { retryable: false, cause });
