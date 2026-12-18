@@ -260,7 +260,7 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       const code = outcome(row, groups).verdict.error?.code;
       return code === undefined || !BLOCKABLE_CODES.has(code as AgentErrorCode);
     });
-    const hasUndeliveredSkip = carried?.results.some((row) => row.status === 'skipped' && unreached(row));
+    const hasUndeliveredSkip = carried?.results.some((row) => row.status === 'skipped' && isUnreached(row));
     if (errors.length > 0 || hasNonBlockableFailure || hasUndeliveredSkip) status = 'failed';
   }
   // The run that chose the tests decides the shard and merge provenance, so the rerun's own are dropped.
