@@ -649,6 +649,7 @@ describe('soft failure then skip', () => {
         'tests/broken.e2e.ts': `import { missing } from './not-written-yet.ts';\nimport { test } from 'e2e';\n\ntest('never collected', async () => { missing(); });\n`,
         'tests/invalid.e2e.ts': `import { test } from 'e2e';\n\ntest('no body', 'not a function' as never);\n`,
         'tests/duplicate.e2e.ts': `import { test } from 'e2e';\n\ntest('twice', async () => {});\ntest('twice', async () => {});\n`,
+        'tests/unknown-target.e2e.ts': `import { test } from 'e2e';\n\ntest('pays', { targets: ['ios'] }, async () => {});\n`,
       };
       const notices: string[] = [];
       const narrowed = await runProject(files, {
@@ -660,6 +661,7 @@ describe('soft failure then skip', () => {
         expect.stringMatching(/^skipped tests\/broken\.e2e\.ts, which no positional selected and which failed to collect: Cannot find module .*not-written-yet\.ts/),
         expect.stringMatching(/^skipped tests\/duplicate\.e2e\.ts, which no positional selected and which failed to collect: duplicate title path twice/),
         expect.stringMatching(/^skipped tests\/invalid\.e2e\.ts, which no positional selected and which failed to collect: test body function is required$/),
+        expect.stringMatching(/^skipped tests\/unknown-target\.e2e\.ts, which no positional selected and which failed to collect: test "pays" in tests\/unknown-target\.e2e\.ts names target "ios", which targets does not define/),
       ]);
       narrowed.project.cleanup();
 
