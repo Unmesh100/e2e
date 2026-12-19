@@ -54,10 +54,17 @@ export class SoftFailures {
  * of the error module, so the failure is classified rather than checked with
  * `instanceof`.
  */
-function keepOrThrow(error: unknown, soft: SoftFailures | undefined): void {
+function keepOrThrow(error: unknown, soft: Pick<SoftFailures, 'keep'> | undefined): void {
   const classified = classifyError(error);
   if (classified.code !== 'ASSERTION_FAILED' || soft?.keep(classified) !== true) throw error;
 }
+
+/**
+ * Where a soft failure from work an attempt left running goes: nowhere. Its
+ * test already has a verdict, and the test running now is not charged with
+ * it, nor failed or stopped by a throw from a callback nobody awaits.
+ */
+const LEFT_BEHIND: Pick<SoftFailures, 'keep'> = { keep: () => true };
 
 /** The properties of an expectation that lead to another one. */
 const CHAINS: ReadonlySet<string | symbol> = new Set(['not', 'resolves', 'rejects']);
@@ -76,9 +83,8 @@ export function soften<E extends object>(expectation: E): E {
       if (CHAINS.has(key) && typeof value === 'object' && value !== null) return soften(value);
       if (typeof value !== 'function') return value;
       return (...args: unknown[]): unknown => {
-        // An asynchronous matcher belongs to the attempt that called it, not a later session. Work an attempt left
-        // running belongs to none: its failure throws there instead of failing the test that runs now.
-        const soft = leftRunning() ? undefined : currentAttempt()?.soft;
+        // An asynchronous matcher belongs to the attempt that called it, not a later session.
+        const soft = leftRunning() ? LEFT_BEHIND : currentAttempt()?.soft;
         let result: unknown;
         try {
           result = (value as (...args: unknown[]) => unknown).apply(target, args);

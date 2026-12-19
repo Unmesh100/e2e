@@ -127,12 +127,12 @@ const TIMED_OUT_SUITE = `import { test, expect } from 'e2e';
 
 test('times out, then polls from its leftover body', { timeout: 300 }, async () => {
   await new Promise((resolve) => setTimeout(resolve, 500));
-  // Nothing the leftover body asserts or marks reaches the test that runs now.
-  for (const late of [() => expect.soft(1).toBe(2), () => test.setTimeout(100), () => test.slow(), () => test.fail()]) {
-    try {
-      late();
-    } catch {}
-  }
+  // Nothing the leftover body asserts or marks reaches the test that runs now, from work it detached or from itself.
+  setTimeout(() => expect.soft(1).toBe(2));
+  void (async () => test.setTimeout(100))();
+  void (async () => test.slow())();
+  void (async () => test.fail())();
+  expect.soft(1).toBe(2);
   await expect.poll(() => false, { timeout: 500 }).toBe(true);
 });
 

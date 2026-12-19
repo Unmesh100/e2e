@@ -4,6 +4,7 @@ import { currentAttempt, insideAttempt, isOutsideAttempt, type PublishedAttempt 
 import { readRunningCondition } from './condition.ts';
 import type { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { leftRunning } from '@e2e-dev/core/lib/run/operation-scope';
+import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import type { PassOptions } from '@e2e-dev/core/lib/types';
 import { CollectionError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
@@ -102,12 +103,18 @@ function changeTimeout(code: RunningCode, update: TimeoutUpdate, api: TimeoutApi
   throw new TestError('INVALID_ARGUMENT', `${api} cannot change the timeout from ${from}: teardown runs on cleanupTimeout, not the test timeout`);
 }
 
-/** The error for a timeout change from code left running after its test or hook ended. */
+/**
+ * The error for a timeout change from code left running after its test or
+ * hook ended. Work nobody awaits rejects with it, and that rejection is not
+ * charged to the test running then.
+ */
 function endedError(api: TimeoutApi): TestError {
-  return new TestError(
+  const error = new TestError(
     'INVALID_ARGUMENT',
     `${api} cannot change the timeout from code left running after its test or hook ended: await the work the test or hook starts`,
   );
+  markAbandonedRejection(error);
+  return error;
 }
 
 /**
