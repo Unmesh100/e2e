@@ -1,6 +1,7 @@
 /** expect.soft: matcher failures kept for the end of the body instead of thrown. */
 
 import { classifyError, E2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { leftRunning } from '@e2e-dev/core/lib/run/operation-scope';
 import { currentAttempt } from './attempt.ts';
 
 /**
@@ -75,8 +76,9 @@ export function soften<E extends object>(expectation: E): E {
       if (CHAINS.has(key) && typeof value === 'object' && value !== null) return soften(value);
       if (typeof value !== 'function') return value;
       return (...args: unknown[]): unknown => {
-        // An asynchronous matcher belongs to the attempt that called it, not a later session.
-        const soft = currentAttempt()?.soft;
+        // An asynchronous matcher belongs to the attempt that called it, not a later session. Work an attempt left
+        // running belongs to none: its failure throws there instead of failing the test that runs now.
+        const soft = leftRunning() ? undefined : currentAttempt()?.soft;
         let result: unknown;
         try {
           result = (value as (...args: unknown[]) => unknown).apply(target, args);
