@@ -407,8 +407,9 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
       stable: step.context.touchscreen,
       ...(step.context.touchscreen && control.backendNodeId !== step.backendNodeId ? { control: control.backendNodeId } : {}),
     });
-    // An app can update the control while the stability wait settles; don't toggle it back if it already matches `want`.
-    if (step.context.touchscreen && (await readChecked(control)) === want) return;
+    // The app can set the state while the control waits to become actionable, as a settings page that enables a box
+    // once it loaded the saved value does, or while the stability wait settles: a click then would reverse it.
+    if ((await readChecked(control)) === want) return;
     try {
       await primaryTap(step, at);
     } catch (cause) {
