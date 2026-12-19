@@ -144,7 +144,7 @@ export function createChromiumBrowser(surface: ChromiumSurface, step: EngineStep
     setCookies: step({ name: 'context.setCookies' }, (call, cookies: Parameters<BrowserMembers['setCookies']>[0]) =>
       surface.guard(call, 'setCookies', () => {
         const { root, browserContextId } = surface.cookieJar();
-        return setCookies(root, browserContextId, cookies, baseHref, resolveUrl);
+        return setCookies(root, browserContextId, cookies, resolveUrl);
       })),
     clearCookies: step({ name: 'context.clearCookies' }, (call, options?: CookieFilter) =>
       surface.guard(call, 'clearCookies', () => {

@@ -37,7 +37,7 @@ import {
   type BrowserClock,
   type ClockCall,
 } from './clock.ts';
-import { cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
+import { cookieUrlsLabel, domainCookieUrl, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { downloadTimeout, onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { message as causeMessage, sanitizeFilename, translatePwError } from './support.ts';
@@ -803,14 +803,13 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     }),
     setCookies: step({ name: 'context.setCookies' }, (call, cookies: readonly Cookie[]) => {
       validateCookies(cookies);
-      const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
       // The harness's URL rule decides which cookie targets are admitted; a
       // domain cookie is checked as the origin it would be sent to. The rule
       // admits `about:blank` for navigation, which holds no cookie. A `url`
       // cookie is set on the URL the rule resolved, so a relative one lands
       // on the base URL the way `goto` would.
       const targets = cookies.map((cookie) => {
-        const target = resolveCookieUrl(cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url, resolveUrl);
+        const target = resolveCookieUrl(cookie.url === undefined ? domainCookieUrl(cookie.domain) : cookie.url, resolveUrl);
         return cookie.url === undefined ? { domain: cookie.domain, path: cookie.path ?? '/' } : { url: target };
       });
       return surface.guard(call, 'setCookies', async () => {

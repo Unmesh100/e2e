@@ -1,7 +1,7 @@
 import { rejectUnknownOptions, TestError } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
 import type { Cookie, CookieFilter } from '../browser.ts';
-import { resolveCookieUrl, validateCookies } from '../cookies.ts';
+import { domainCookieUrl, resolveCookieUrl, validateCookies } from '../cookies.ts';
 import type { StorageSnapshot } from '../storage-state.ts';
 import type { Session } from './cdp/connection.ts';
 
@@ -32,14 +32,12 @@ export async function setCookies(
   root: Session,
   browserContextId: string | undefined,
   cookies: readonly Cookie[],
-  baseHref: () => string,
   resolveUrl: (url: string) => string,
 ): Promise<void> {
   validateCookies(cookies);
-  const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
   const batch = cookies.map((cookie, index): Protocol.Network.CookieParam => {
     if (cookie.url === undefined) {
-      resolveCookieUrl(`${scheme}://${cookie.domain.replace(/^\./, '')}`, resolveUrl);
+      resolveCookieUrl(domainCookieUrl(cookie.domain), resolveUrl);
       if (cookie.sameSite === 'None' && cookie.secure !== true) {
         throw new TestError('INVALID_ARGUMENT', `context.setCookies cookies[${index}] sameSite "None" requires secure: true`);
       }

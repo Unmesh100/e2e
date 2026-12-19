@@ -5,11 +5,12 @@
  * test's cookie mistake is not reported as an engine failure.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { webkit } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Cookie } from '../../src/browser.ts';
 import { appAt, driverOf, openHandle, startWorker, testPage, type OpenedHandle, type Driver, type AnyWorker } from '../helpers/harness.ts';
@@ -176,5 +177,47 @@ describe('context.setCookies', () => {
       expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(message) }),
     );
     expect(await browser.cookies()).toEqual([]);
+  });
+});
+
+/** Chromium, and WebKit when its build is installed: the run may lack it, as CI does. */
+const ENGINES = [
+  { name: 'Chromium', options: {}, installed: true },
+  { name: 'WebKit', options: { browser: 'webkit' }, installed: existsSync(webkit.executablePath()) },
+] as const;
+
+describe.each(ENGINES)('context.setCookies on a target with no app URL, in $name', ({ options, installed }) => {
+  const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-set-cookies-'));
+  let worker: AnyWorker | undefined;
+  let opened: OpenedHandle | undefined;
+  let server: Server | undefined;
+  let origin: string;
+
+  beforeAll(async () => {
+    if (!installed) return;
+    const started = await startServer();
+    server = started.server;
+    origin = `http://127.0.0.1:${started.port}`;
+    ({ worker } = await startWorker(options, { projectRoot, app: appAt(undefined) }));
+    opened = await openHandle(worker);
+  }, 60_000);
+
+  afterAll(async () => {
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(5_000) });
+    await new Promise<void>((resolve) => (server === undefined ? resolve() : server.close(() => resolve())));
+    rmSync(projectRoot, { recursive: true, force: true });
+  });
+
+  it.skipIf(!installed)('sets a cookie by an absolute url and by domain', async () => {
+    const browser = driverOf(opened!.handle);
+    await (await testPage(opened!.handle)).goto(`${origin}/`);
+
+    await browser.setCookies([
+      { name: 'by-url', value: '1', url: `${origin}/` },
+      { name: 'by-domain', value: '2', domain: '127.0.0.1' },
+    ]);
+
+    expect((await browser.cookies(`${origin}/`)).map(({ name, value }) => `${name}=${value}`).toSorted()).toEqual(['by-domain=2', 'by-url=1']);
   });
 });

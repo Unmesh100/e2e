@@ -24,6 +24,15 @@ export function resolveCookieUrl(url: string, resolveUrl: (url: string) => strin
   return target;
 }
 
+/**
+ * The origin a domain cookie would be sent to, for the URL rule to check. The
+ * rule admits http and https alike, so the check needs no scheme of the app's:
+ * a target with no app URL has none.
+ */
+export function domainCookieUrl(domain: string): string {
+  return `https://${domain.replace(/^\./, '')}`;
+}
+
 /** The absolute URLs `context.cookies` filters by, or `undefined` for no filter. */
 export function resolveCookieUrls(urls: unknown, resolveUrl: (url: string) => string): string[] | undefined {
   if (urls === undefined) return undefined;

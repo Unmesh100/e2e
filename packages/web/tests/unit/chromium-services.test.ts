@@ -951,7 +951,7 @@ describe('direct Chromium services', () => {
         { name: 'scope', value: 'one', domain: '.example.test', path: '/app' },
         { name: 'host', value: 'one', domain: 'example.test' },
         { name: 'secure', value: 'one', domain: 'example.test', secure: true },
-      ], () => app.origin, resolveUrl);
+      ], resolveUrl);
     }
     const names = async (url: string) => (await getCookies(root, contextId, [url])).map(({ name }) => name).toSorted();
     expect(await getCookies(root, contextId, [])).toEqual([]);
