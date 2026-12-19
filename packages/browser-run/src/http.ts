@@ -37,11 +37,17 @@ function responseHint(status: number): string {
   return '';
 }
 
-/** A single 30-second budget covers all four possible requests and their waits. */
+/**
+ * A single 30-second budget covers all four possible requests and their waits.
+ * `caller` stops a request before it is sent and during a retry wait, but never
+ * a POST already sent: Cloudflare may have started that browser, and only its
+ * answer carries the session id the caller needs to delete it.
+ */
 export async function request(url: string, method: 'POST' | 'DELETE', headers: Record<string, string>, caller: AbortSignal, body?: string): Promise<Response> {
   const deadline = Date.now() + 30_000;
-  const signal = AbortSignal.any([caller, AbortSignal.timeout(30_000)]);
-  const init: RequestInit = { method, headers: { ...headers }, signal, redirect: 'error' };
+  const budget = AbortSignal.timeout(30_000);
+  const signal = AbortSignal.any([caller, budget]);
+  const init: RequestInit = { method, headers: { ...headers }, signal: method === 'POST' ? budget : signal, redirect: 'error' };
 
   if (body !== undefined) {
     init.headers = { ...headers, 'Content-Type': 'application/json' };
