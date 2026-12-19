@@ -76,6 +76,7 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
       // The policy prefix is what every judgment call of a run shares, so it
       // is where the prompt cache is addressed; the prompt itself is one-off.
       const providerOptions = hints.providerOptions(call.providerOptions, call.system);
+      let answered: UsageCarrier | undefined;
       const settings = {
         model: requestModel,
         instructions: hints.instructions(call.system),
@@ -91,6 +92,10 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
         headers: MODEL_REQUEST_HEADERS,
         abortSignal: call.signal,
         timeout: call.timeoutMs,
+        // The SDK parses the answer only after the step ends, and an answer it rejects throws without the step's cost.
+        onStepEnd: (step: UsageCarrier) => {
+          answered = step;
+        },
       } as const;
       let finished: FinishedCall | undefined;
       try {
@@ -98,7 +103,8 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
           const result = await generateText(settings);
           finished = result;
           if (result.finishReason === 'error') throw errorFinish(result);
-          return { value: parseValidated(call, result.text), usage: readUsage(result, inputBound), reasoning: result.finalStep.reasoningText };
+          const usage = readUsage(result, inputBound);
+          return { value: parseValidated(call, result.text, usage), usage, reasoning: result.finalStep.reasoningText };
         }
         const result = await generateText({
           ...settings,
@@ -131,13 +137,13 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
           if (finishReason === 'error') throw errorFinish(result);
           throw new ModelOutputInvalidError(
             `model returned no structured output (finish reason: ${result.rawFinishReason ?? finishReason})`,
-            rawText === '' ? {} : { rawText },
+            { ...(rawText === '' ? {} : { rawText }), usage: readUsage(result, inputBound) },
           );
         }
         const output = result.output;
         return { value: output, usage: readUsage(result, inputBound), reasoning: result.finalStep.reasoningText };
       } catch (cause) {
-        throw translateModelError(cause, issue, call.signal, model, finished);
+        throw translateModelError(cause, issue, call.signal, model, finished, answered === undefined ? undefined : readUsage(answered, inputBound));
       }
     },
   };
@@ -295,6 +301,7 @@ function translateModelError(
   signal: AbortSignal,
   model: Pick<ResolvedModel, 'provider' | 'id'>,
   finished: FinishedCall | undefined,
+  usage: ModelUsage | undefined,
 ): Error {
   const { APICallError, NoObjectGeneratedError } = aiSdk();
   const cause = unwrapRetry(rawCause);
@@ -316,7 +323,7 @@ function translateModelError(
   if (NoObjectGeneratedError.isInstance(cause)) {
     return new ModelOutputInvalidError(
       issue ?? 'provider response did not match the closed response grammar',
-      { ...(cause.text !== undefined ? { rawText: cause.text } : {}), cause },
+      { ...(cause.text !== undefined ? { rawText: cause.text } : {}), ...(usage === undefined ? {} : { usage }), cause },
     );
   }
   // Too big a request is not a provider outage: the observation budget or

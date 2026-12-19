@@ -77,14 +77,17 @@ export interface ModelAdapter {
 /**
  * Raised when a provider response cannot be parsed or fails the closed
  * grammar. The raw text is carried so the caller may spend remaining budget on
- * one repair attempt.
+ * one repair attempt, and the usage of the call that answered so the step
+ * still counts the tokens and cost it was billed for.
  */
 export class ModelOutputInvalidError extends AgentError {
   readonly rawText: string | undefined;
+  readonly usage: ModelUsage | undefined;
 
-  constructor(issue: string, options: { rawText?: string; cause?: unknown } = {}) {
+  constructor(issue: string, options: { rawText?: string; usage?: ModelUsage; cause?: unknown } = {}) {
     super('MODEL_OUTPUT_INVALID', issue, options.cause === undefined ? {} : { cause: options.cause });
     this.rawText = options.rawText;
+    this.usage = options.usage;
   }
 }
 
@@ -111,7 +114,7 @@ function fenceTagLength(inner: string): number {
  * Model text is never evaluated as code, and is read in linear time: no
  * regular expression backtracks over it.
  */
-function parseJsonObject(text: string): unknown {
+function parseJsonObject(text: string, usage: ModelUsage | undefined): unknown {
   const trimmed = text.trim();
   const fenced = trimmed.length >= 6 && trimmed.startsWith('```') && trimmed.endsWith('```');
   const inner = fenced ? trimmed.slice(3, -3) : trimmed;
@@ -121,15 +124,16 @@ function parseJsonObject(text: string): unknown {
   } catch (cause) {
     throw new ModelOutputInvalidError('response text is not a single JSON value', {
       rawText: text,
+      ...(usage === undefined ? {} : { usage }),
       cause,
     });
   }
 }
 
 /** A text reply as the call's value: one JSON value that passes the call's own validation. */
-export function parseValidated<Value>(call: Pick<ModelCall<Value>, 'validate'>, text: string): Value {
-  const validation = call.validate(parseJsonObject(text));
-  if (!validation.ok) throw new ModelOutputInvalidError(validation.issue, { rawText: text });
+export function parseValidated<Value>(call: Pick<ModelCall<Value>, 'validate'>, text: string, usage?: ModelUsage): Value {
+  const validation = call.validate(parseJsonObject(text, usage));
+  if (!validation.ok) throw new ModelOutputInvalidError(validation.issue, { rawText: text, ...(usage === undefined ? {} : { usage }) });
   return validation.value;
 }
 

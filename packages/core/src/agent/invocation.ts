@@ -398,6 +398,8 @@ export class Invocation {
         return result.value;
       } catch (cause) {
         if (!(cause instanceof ModelOutputInvalidError)) throw cause;
+        // A rejected answer was still a billed call: the step counts its tokens and cost.
+        if (cause.usage !== undefined) this.usage.record(cause.usage);
         this.recordSchemaRejection(request.schemaName);
         if (this.canAsk()) {
           repair = {

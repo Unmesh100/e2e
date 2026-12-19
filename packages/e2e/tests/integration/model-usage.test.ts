@@ -64,4 +64,28 @@ describe('reported model usage', () => {
       project.cleanup();
     }
   });
+
+  it('counts the tokens and cost of a judgment answer it rejected and repaired', async () => {
+    const project = createProject({ 'tests/usage.e2e.ts': `import { test } from 'e2e';
+      test('judge', async ({ agent }) => { await agent.assert('ready'); });` });
+    let calls = 0;
+    // The first answer is prose, which the judgment grammar rejects; the repair round answers in JSON.
+    const model = createScriptedInstance('test', 'usage', async () => ({
+      ...scriptedResult([{ type: 'text', text: (calls += 1) === 1 ? 'The page looks ready.' : JSON.stringify(judgment(true, 'ready')) }], 'stop'),
+      providerMetadata: { gateway: { cost: '0.25' } },
+    }));
+    try {
+      const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
+        targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
+          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
+        }) }], agents: { default: { model } }, cache: 'off',
+      } });
+      expect(outcome.status).toBe('passed');
+      assertValidReport(outcome.report);
+      const step = outcome.results[0]!.attempts[0]!.steps[0]!;
+      expect(step.model).toMatchObject({ calls: 2, inputTokens: 200, outputTokens: 40, tokenAccounting: 'provider', estimatedCostUsd: 0.5 });
+    } finally {
+      project.cleanup();
+    }
+  });
 });
