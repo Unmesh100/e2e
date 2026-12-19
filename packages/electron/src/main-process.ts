@@ -6,7 +6,7 @@
 
 import type { LogLocation } from '@e2e-dev/core/engine';
 import { Connection, webSocketTransport } from './cdp/connection.ts';
-import { consoleText, locationOf } from './console-text.ts';
+import { consoleText, locationOf, releaseArguments } from './console-text.ts';
 import { callForPlainData, checkJsonArgument, describeException, functionSource } from './evaluate.ts';
 import type { ElectronMainModule } from './fixtures.ts';
 
@@ -23,6 +23,7 @@ export class MainProcess {
     const connection = new Connection(await webSocketTransport(url, timeoutMs));
     const { root } = connection;
     root.on('Runtime.consoleAPICalled', (event) => {
+      releaseArguments(root, event.args);
       // Context 0 is the inspector's own; the app's console calls come from its default context.
       if (event.executionContextId !== 0) onConsole(event.type, consoleText(event.args), locationOf(event.stackTrace));
     });

@@ -13,7 +13,7 @@ import { emulateTouch, followOtherRenderers, holdNewWindows, startWindow, touchE
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
-import { consoleText, exceptionEvent, levelOf, locationOf } from './console-text.ts';
+import { consoleText, exceptionEvent, levelOf, locationOf, releaseArguments } from './console-text.ts';
 import type { DialogRouter } from './dialogs.ts';
 import type { ElectronMainModule } from './fixtures.ts';
 import { closedWindow, invalidState, unsupported } from './errors.ts';
@@ -481,12 +481,14 @@ export class AppProcess {
       if (this.windows.isShownPage(page)) report.navigated(url);
     };
     session.on('Runtime.consoleAPICalled', (event) => {
+      releaseArguments(session, event.args);
       const text = consoleText(event.args);
       const location = locationOf(event.stackTrace);
       if (text.trim() !== '') log(page, { type: 'console', level: levelOf(event.type), text, ...(location === undefined ? {} : { location }) });
     });
     // The browser's own lines (a failed load, a deprecation): the app's console calls are `Runtime.consoleAPICalled`.
     session.on('Log.entryAdded', ({ entry }) => {
+      releaseArguments(session, entry.args);
       if (entry.text.trim() !== '') log(page, { type: 'console', level: entry.level === 'verbose' ? 'debug' : levelOf(entry.level), text: entry.text, traceOnly: true });
     });
     session.on('Runtime.exceptionThrown', ({ exceptionDetails }) => log(page, exceptionEvent(exceptionDetails)));

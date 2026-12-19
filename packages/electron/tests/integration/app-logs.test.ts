@@ -167,6 +167,34 @@ describe('the app log', () => {
     expect(await context.screen.logs.snapshot()).toEqual([]);
   });
 
+  it('lets the app collect an object it logged, in a window or the main process, once the console history drops it', async () => {
+    // Garbage collection on demand: in the window through Chromium's V8 flags, in the main process through Node's.
+    await using context = await launchApp(`app.commandLine.appendSwitch('js-flags', '--expose-gc');
+      require('node:v8').setFlagsFromString('--expose-gc');
+      globalThis.collect = require('node:vm').runInNewContext('gc');
+      ${LOADED}`);
+    await context.app.open();
+    const logRecord = (): void => {
+      const record = { id: 1 };
+      console.log('record', record);
+      Reflect.set(globalThis, 'logged', new WeakRef(record));
+      // V8 keeps the last 1000 console calls and their arguments; push the record out of them.
+      for (let line = 0; line < 1000; line += 1) console.log('filler');
+      console.log('logged');
+    };
+    const collected = (): boolean => (Reflect.get(globalThis, 'logged') as WeakRef<object>).deref() === undefined;
+
+    await context.screen.evaluate(logRecord);
+    await expect.poll(async () => (await context.screen.logs.snapshot()).map(({ text }) => text)).toContain('logged');
+    await context.screen.evaluate(() => (Reflect.get(globalThis, 'gc') as () => void)());
+    expect(await context.screen.evaluate(collected)).toBe(true);
+
+    await context.app.evaluate(logRecord);
+    await expect.poll(async () => (await context.app.logs.snapshot()).map(({ text }) => text)).toContain('[main] logged');
+    await context.app.evaluate(() => (Reflect.get(globalThis, 'collect') as () => void)());
+    expect(await context.app.evaluate(collected)).toBe(true);
+  });
+
   it('reports a crashed window as an error in app.errors', async () => {
     await using context = await launchApp(LOADED);
     await context.app.open();

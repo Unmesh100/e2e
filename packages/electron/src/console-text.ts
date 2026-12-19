@@ -6,16 +6,29 @@
 
 import type { Protocol } from 'devtools-protocol';
 import type { EngineEvent, LogLevel, LogLocation } from '@e2e-dev/core/engine';
+import type { Session } from './cdp/connection.ts';
 
 /** A console call's arguments as one line, the way a terminal would print them. */
 export function consoleText(args: readonly Protocol.Runtime.RemoteObject[]): string {
   return args.map(argumentText).join(' ');
 }
 
+/**
+ * Releases the objects a console event's arguments hold in the app: the
+ * protocol keeps each one alive until it is released, and the text reads
+ * only the event's previews, so they can go as soon as the event is read.
+ */
+export function releaseArguments(session: Session, args: readonly Protocol.Runtime.RemoteObject[] | undefined): void {
+  for (const arg of args ?? []) {
+    if (arg.objectId !== undefined) void session.send('Runtime.releaseObject', { objectId: arg.objectId }).catch(() => undefined);
+  }
+}
+
 function argumentText(arg: Protocol.Runtime.RemoteObject): string {
   if (arg.unserializableValue !== undefined) return arg.unserializableValue;
   if (arg.type === 'string') return String(arg.value);
   if (arg.type === 'undefined') return 'undefined';
+  if (arg.type === 'symbol') return arg.description ?? 'Symbol()';
   if (arg.type !== 'object' && arg.type !== 'function') return String(arg.value);
   if (arg.subtype === 'null') return 'null';
   // A plain object or array prints as the preview the protocol sends with it. Anything else (an error, a date,
