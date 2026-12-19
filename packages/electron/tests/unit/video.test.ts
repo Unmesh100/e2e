@@ -122,8 +122,8 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
     };
     // The ticker and the frame timeline move only when the test advances the clock.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    const recorder = new Recorder(encoder, directory, 'video.webm', () => true);
     try {
-      const recorder = new Recorder(encoder, directory, 'video.webm', () => true);
       recorder.follow(new FakePage().asTarget());
       // The window as it stands once shown, then nothing: a window that does not repaint sends no screencast frame.
       await until(1);
@@ -134,6 +134,8 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
       expect(await recorder.stop()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+      // A failure before stop() leaves the encoder running: end it either way.
+      await recorder.abandon();
     }
   });
 });
