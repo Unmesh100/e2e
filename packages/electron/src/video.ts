@@ -214,11 +214,14 @@ class FrameEncoder {
   private readonly process: ChildProcess;
   private last: Buffer | undefined;
   private written = 0;
+  private pending = 0;
   private readonly startedAt = performance.now();
   private writing: Promise<void> = Promise.resolve();
   private stderr = '';
   private failure: Error | undefined;
   private readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  /** Repeats the last frame while the window paints nothing so a long still stretch encodes as it happens instead of piling up at close. */
+  private readonly ticker: ReturnType<typeof setInterval>;
 
   constructor(
     ffmpeg: string,
@@ -249,6 +252,11 @@ class FrameEncoder {
       this.process.once('error', () => resolve({ code: null, signal: null }));
       this.process.once('close', (code, signal) => resolve({ code, signal }));
     });
+    this.ticker = setInterval(() => {
+      if (this.pending === 0) this.fill(this.due(0));
+    }, 1_000);
+    this.ticker.unref();
+    void this.exited.then(() => clearInterval(this.ticker));
   }
 
   /** Takes the next frame; resolves once the encoder took every frame up to it. */
@@ -266,6 +274,7 @@ class FrameEncoder {
    * got a frame writes none.
    */
   async close(): Promise<void> {
+    clearInterval(this.ticker);
     if (this.last === undefined) {
       await this.abort();
       return;
@@ -281,6 +290,7 @@ class FrameEncoder {
 
   /** Kills the encoder: the frames it holds are dropped, and a write waiting on it returns. */
   kill(): void {
+    clearInterval(this.ticker);
     this.process.kill('SIGKILL');
     // Its input closes on this side too, so a write waiting for room in it returns whatever still holds the pipe.
     this.process.stdin?.destroy();
@@ -288,6 +298,7 @@ class FrameEncoder {
 
   /** Kills the encoder and removes what it wrote. */
   async abort(): Promise<void> {
+    clearInterval(this.ticker);
     this.process.kill('SIGKILL');
     await this.exited;
     rmSync(this.output, { force: true });
@@ -304,9 +315,13 @@ class FrameEncoder {
     while (this.written < due) this.write(this.last);
   }
 
+  /** Queues a single frame behind prior writes. */
   private write(jpeg: Buffer): void {
     this.written += 1;
-    this.writing = this.writing.then(() => this.push(jpeg));
+    this.pending += 1;
+    this.writing = this.writing.then(() => this.push(jpeg)).finally(() => {
+      this.pending -= 1;
+    });
   }
 
   /** Hands one frame to ffmpeg, waiting for its input to drain when full. */
