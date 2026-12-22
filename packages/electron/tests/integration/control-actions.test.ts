@@ -230,6 +230,20 @@ describe('a modal dialog', () => {
     await expect(screen.locator('#file').setInputFiles(NOTE, REFUSAL_WAIT)).rejects.toThrow(INERT);
   });
 
+  it('refuses pointer and key actions on the page behind an off-screen modal dialog', async () => {
+    await using context = await launchApp(oneWindow(`<title>Page</title>
+      <button id="under" onclick="document.querySelector('output').value++">Under</button>
+      <output>0</output>
+      <dialog id="off-screen" style="margin: 0; top: -500px; height: 100px"><button>Inside</button></dialog>`));
+    await context.app.open();
+    const { screen } = context;
+    await showModals(screen, ['off-screen']);
+
+    await expect(screen.locator('#under').tap(REFUSAL_WAIT)).rejects.toThrow(INERT);
+    await expect(screen.locator('#under').press('x', REFUSAL_WAIT)).rejects.toThrow(INERT);
+    await expect(screen.locator('output')).toHaveText('0');
+  });
+
   it('takes input only in the top modal dialog, and in the one below once the top one closes', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <dialog id="lower" style="width: 300px; height: 200px">${select('under')}</dialog>
