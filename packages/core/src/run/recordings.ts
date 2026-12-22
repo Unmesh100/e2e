@@ -27,7 +27,13 @@ class SessionRecordings {
 
   async startAttemptVideo(operation: EngineCall): Promise<void> {
     this.holder = 'attempt';
-    await this.session.artifacts.startVideo!(diagnosticCall(operation));
+    try {
+      await this.session.artifacts.startVideo!(diagnosticCall(operation));
+    } catch (cause) {
+      this.holder = undefined;
+      await this.session.artifacts.stopVideo!(operation).catch(() => undefined);
+      throw cause;
+    }
   }
 
   async stopAttemptVideo(operation: EngineCall, options?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> {

@@ -153,6 +153,18 @@ describe('screen recordings', () => {
     expect('path' in videos[0] && path.basename(videos[0].path)).toBe('001-y.webm');
   });
 
+  it("releases the recorder when the attempt's video fails to start", async () => {
+    const recordings = sessionRecordings(session(), 'web');
+    failStart = true;
+    await expect(recordings.startAttemptVideo(operation)).rejects.toThrow('device refused to record');
+    expect(recordings.spanRunning).toBe(false);
+    expect(calls).toEqual(['start', 'stop']);
+    failStart = false;
+    await recordings.startSpan('x', operation);
+    await recordings.stopSpan(operation, sink());
+    expect(calls).toEqual(['start', 'stop', 'start', 'stop']);
+  });
+
   it('fails a stop whose engine wrote no video', async () => {
     written = [];
     const recordings = sessionRecordings(session(), 'web');
