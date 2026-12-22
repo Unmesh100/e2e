@@ -749,7 +749,14 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
       const targets = cookies.map((cookie) => {
         const target = resolveCookieUrl(cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url, resolveUrl);
-        return cookie.url === undefined ? { domain: cookie.domain, path: cookie.path ?? '/' } : { url: target };
+        if (cookie.url === undefined) return { domain: cookie.domain, path: cookie.path ?? '/' };
+        const url = new URL(target);
+        const slash = url.pathname.lastIndexOf('/');
+        return {
+          domain: url.hostname,
+          path: slash > 0 ? url.pathname.slice(0, slash) : '/',
+          secure: cookie.secure ?? url.protocol === 'https:',
+        };
       });
       return surface.guard(call, 'setCookies', async () => {
         await surface.requireContext().addCookies(
