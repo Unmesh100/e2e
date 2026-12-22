@@ -213,6 +213,14 @@ describe('replayTrace', () => {
       const outcome = await replayTrace(host, trace([tapUpgrade, recordedCall('read_inbox', { mailed: true })]));
       expect(outcome).toMatchObject({ completed: true, executed: 2 });
     });
+
+    it("settles after a tool with the tool's policy before the next tool or action", async () => {
+      const base = makeHost({ nodes: [upgrade, email] });
+      const host: ReplayHost = { ...base, callTool: async () => ({ status: 'ok', output: { ok: true } }) };
+      const outcome = await replayTrace(host, trace([typeEmail, recordedCall('read_inbox', { ok: true }), recordedCall('read_inbox', { ok: true }), tapUpgrade]));
+      expect(outcome).toMatchObject({ completed: true, executed: 4 });
+      expect(base.looks).toEqual(['held-still', 'after-change', 'held-still', 'held-still']);
+    });
   });
 
   it('hands off with action-failed when the look before the second action throws, leaving the first action done', async () => {

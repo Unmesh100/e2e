@@ -273,6 +273,7 @@ export async function replayTrace(
       toolOutputs.set(position, result.output);
       if (outputDigest !== action.outputDigest) return { ...stop('gap', action.summary, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };
       summaries.push(action.summary);
+      previous = action;
       continue;
     }
     const look = lookBeforeAction(previous, initial);
