@@ -363,13 +363,15 @@ export async function verifyEndState(
   options: { readonly waitMs?: number; readonly initial?: SemanticScreen } = {},
 ): Promise<boolean> {
   const startedMs = Date.now();
+  const waitBudget = options.waitMs === undefined ? undefined : Math.max(0, Math.min(options.waitMs, host.remainingMs() - END_WAIT_RESERVE_MS));
+  const deadline = startedMs + (waitBudget ?? 0);
   try {
     const present = await pollSettled(host, (screen) =>
       holds(screen) ? true : undefined,
       options.initial === undefined ? HELD_STILL : { kind: 'in-hand', screen: options.initial },
+      Math.min(RETRY_TIMEOUT_MS, waitBudget ?? RETRY_TIMEOUT_MS),
     );
     if (present === true) return true;
-    const deadline = startedMs + Math.min(options.waitMs ?? 0, Math.max(0, host.remainingMs() - END_WAIT_RESERVE_MS));
     while (Date.now() < deadline && !host.signal.aborted) {
       await sleep(Math.min(END_WAIT_POLL_MS, deadline - Date.now()), host.signal);
       const screen = await host.observe('raw');
@@ -750,6 +752,7 @@ async function pollSettled<T>(
   host: ScreenHost,
   probe: (screen: SemanticScreen) => T | undefined,
   look: Look,
+  timeoutMs: number = RETRY_TIMEOUT_MS,
 ): Promise<T | undefined> {
   const startedMs = Date.now();
   let screen = await firstLook(host, look);
@@ -758,7 +761,7 @@ async function pollSettled<T>(
     const answer = probe(screen);
     if (answer !== undefined) return answer;
     const delay = RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]!;
-    if (Date.now() - startedMs + delay > RETRY_TIMEOUT_MS || host.remainingMs() <= delay) {
+    if (Date.now() - startedMs + delay > timeoutMs || host.remainingMs() <= delay) {
       return undefined;
     }
     await sleep(delay, host.signal);

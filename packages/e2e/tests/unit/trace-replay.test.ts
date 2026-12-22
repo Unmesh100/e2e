@@ -83,6 +83,12 @@ describe('verifyEndState', () => {
     await expect(verifyEndState(blind, () => Date.now() >= pixelsFrom, { waitMs: 30_000 })).resolves.toBe(false);
     expect(Date.now()).toBe(pixelsFrom);
   });
+
+  it('stops settling at a short waitMs instead of polling for the full settle backoff', async () => {
+    const startedMs = Date.now();
+    await expect(verifyAnchors(savedAfter(Infinity, 120_000), [savedAnchor], 100)).resolves.toBe(false);
+    expect(Date.now() - startedMs).toBe(100);
+  });
 });
 
 describe('replayTrace', () => {
