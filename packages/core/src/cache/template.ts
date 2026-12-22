@@ -114,7 +114,11 @@ function literalLeaves(params: Readonly<Record<string, JsonValue>> | undefined, 
     } else if (isReadonlyArray(value)) {
       value.forEach((item, index) => walk(item, paramPointer(pointer, index)));
     } else {
-      for (const [key, item] of Object.entries(value)) walk(item, paramPointer(pointer, key));
+      for (const [key, item] of Object.entries(value)) {
+        const child = paramPointer(pointer, key);
+        out.push({ pointer: child, value: key });
+        walk(item, child);
+      }
     }
   };
   walk(params ?? {}, '');

@@ -312,6 +312,9 @@ describe('templateTrace and expandTrace', () => {
     expect(templatesCollide({ title: 'true', enabled: true }, [{ pointer: '/title', value: 'true' }])).toBe(true);
     expect(templatesCollide({ title: 'true', enabled: false, note: null }, [{ pointer: '/title', value: 'true' }])).toBe(false);
     expect(templatesCollide({ name: 'Acme', slug: 'Acme' }, [{ pointer: '/name', value: 'Acme' }, { pointer: '/slug', value: 'Acme' }])).toBe(true);
+    expect(templatesCollide({ name: 'Acme', lookup: { Acme: true } }, [{ pointer: '/name', value: 'Acme' }])).toBe(true);
+    expect(templatesCollide({ name: 'Acme Co', lookup: { 'Acme%20Co': { nested: true } } }, [{ pointer: '/name', value: 'Acme Co' }])).toBe(true);
+    expect(templatesCollide({ name: 'Acme', lookup: { Other: true } }, [{ pointer: '/name', value: 'Acme' }])).toBe(false);
     expect(templatesCollide({ title: 'Cabin xyz', frequency: 'Daily' }, [{ pointer: '/title', value: 'Cabin xyz' }])).toBe(false);
     expect(templatesCollide({ label: 'Pine Way', street: 'Way' }, [{ pointer: '/label', value: 'Pine Way' }])).toBe(false);
     expect(templatesCollide({ title: 'Daily' }, title)).toBe(false);
