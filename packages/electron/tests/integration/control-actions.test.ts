@@ -179,6 +179,23 @@ describe('controls', () => {
     await expect(screen.locator('#locked')).toHaveText('Keep original');
   });
 
+  it('sends no key from press when the field refuses focus or hands it to another field', async () => {
+    await using context = await launchApp(oneWindow(`<title>Page</title>
+      <input aria-label="Source" onfocus="document.getElementById('dest').focus()">
+      <input id="dest" aria-label="Dest">
+      <div data-testid="plain">Plain</div>
+      <output>none</output>
+      <script>addEventListener('keydown', (event) => (document.querySelector('output').value = event.key));</script>`));
+    await context.app.open();
+    const { screen } = context;
+    const lost = 'the element did not keep keyboard focus (the app moved it), so the input would reach another element';
+
+    await expect(screen.getByRole('textbox', { name: 'Source' }).press('x', REFUSAL_WAIT)).rejects.toThrow(lost);
+    await expect(screen.getByTestId('plain').press('x', REFUSAL_WAIT)).rejects.toThrow(lost);
+    await expect(screen.getByRole('textbox', { name: 'Dest' })).toHaveValue('');
+    await expect(screen.locator('output')).toHaveText('none');
+  });
+
   it('types nothing into an editor whose focus handler rebuilds it, and refuses an editor that moves focus to another field', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <div id="rebuilt" contenteditable onfocus="this.innerHTML = 'Before <span>New</span> after'">Before <span data-testid="part">Old</span> after</div>
