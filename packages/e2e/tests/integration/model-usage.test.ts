@@ -24,7 +24,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
+          name: 'fake', version: '1', appIdentity: () => 'fake', start: startWith({ observe: async () => snapshot([]) }),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
@@ -50,7 +50,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
+          name: 'fake', version: '1', appIdentity: () => 'fake', start: startWith({ observe: async () => snapshot([]) }),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
@@ -69,7 +69,6 @@ describe('reported model usage', () => {
     const project = createProject({ 'tests/usage.e2e.ts': `import { test } from 'e2e';
       test('judge', async ({ agent }) => { await agent.assert('ready'); });` });
     let calls = 0;
-    // The first answer is prose, which the judgment grammar rejects; the repair round answers in JSON.
     const model = createScriptedInstance('test', 'usage', async () => ({
       ...scriptedResult([{ type: 'text', text: (calls += 1) === 1 ? 'The page looks ready.' : JSON.stringify(judgment(true, 'ready')) }], 'stop'),
       providerMetadata: { gateway: { cost: '0.25' } },
@@ -77,7 +76,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
+          name: 'fake', version: '1', appIdentity: () => 'fake', start: startWith({ observe: async () => snapshot([]) }),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
