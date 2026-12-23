@@ -303,6 +303,61 @@ describe('daemon IPC, security, and redaction', () => {
     expect(ext['example']).toEqual({ '<secret:key>': 'ex' });
   });
 
+  it('keeps non-plain schema nodes untouched without running schema code and refuses deep or cyclic schemas', () => {
+    let ran = 0;
+    const counted = <Value>(value: Value): Value => {
+      ran += 1;
+      return value;
+    };
+    const redact = (text: string): string => text.replaceAll('hunter2', '<secret:key>');
+    const getter = Object.defineProperty({ type: 'integer' }, 'minimum', { enumerable: true, get: () => counted(1) });
+    const proxy = new Proxy(
+      { type: 'string' },
+      {
+        get: (target, key, receiver) => counted(Reflect.get(target, key, receiver)),
+        ownKeys: (target) => counted(Reflect.ownKeys(target)),
+        getOwnPropertyDescriptor: (target, key) => counted(Reflect.getOwnPropertyDescriptor(target, key)),
+        getPrototypeOf: (target) => counted(Reflect.getPrototypeOf(target)),
+      },
+    );
+    const schema = {
+      type: 'object',
+      properties: { getter, proxy, hunter2: { type: 'string', default: 'hunter2', 'x-hunter2': 'hunter2' } },
+    };
+    const masked = redactSchema(schema, redact) as { properties: Record<string, unknown> };
+    expect(ran).toBe(0);
+    expect(masked.properties['getter']).toBe(getter);
+    expect(masked.properties['proxy']).toBe(proxy);
+    expect(masked.properties['<secret:key>']).toEqual({ type: 'string', default: '<secret:key>', 'x-<secret:key>': '<secret:key>' });
+
+    let deep: Record<string, unknown> = { type: 'string', description: 'deep' };
+    for (let level = 0; level < 50_000; level += 1) deep = { type: 'object', properties: { inner: deep } };
+    expect(() => redactSchema(deep, redact, 'the input schema of tool "inspect"')).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('the input schema of tool "inspect" is nested too deep') }),
+    );
+    const deepTool = {
+      description: 'Inspects',
+      inputSchema: {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: (value: unknown) => ({ value }),
+          jsonSchema: { input: () => deep, output: () => deep },
+        },
+      },
+      execute: async () => 'ok',
+    } as never;
+    expect(() => toolContract('inspect', deepTool, false, true, redact)).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('the input schema of tool "inspect" is nested too deep') }),
+    );
+
+    const cyclic: Record<string, unknown> = { type: 'object', properties: {} };
+    (cyclic['properties'] as Record<string, unknown>)['self'] = cyclic;
+    expect(() => redactSchema(cyclic, redact, 'the input schema of tool "loop"')).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('the input schema of tool "loop"') }),
+    );
+  });
+
   it('keeps numeric session action counts intact when a numeric PIN is registered as a secret', async () => {
     processSecrets.register('pin', '1234');
     vi.spyOn(SessionHost.prototype, 'list').mockReturnValue([{
