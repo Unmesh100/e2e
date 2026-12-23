@@ -237,7 +237,9 @@ export class EngineHost {
       if (video !== undefined && session.artifacts.startVideo === undefined) plan.onVideoUnavailable?.();
       if (video !== undefined && session.artifacts.startVideo !== undefined) {
         const recordings = sessionRecordings(session, this.target.name);
-        const starting = launch('starting the video', (launchSignal) => recordings.startAttemptVideo(launchOp(launchSignal)));
+        const starting = launch('starting the video', (launchSignal) =>
+          recordings.startAttemptVideo(launchOp(launchSignal), this.op(this.config.cleanupTimeout, NEVER_ABORTS)),
+        );
         if (video === 'required') await starting;
         else await starting.catch(() => undefined);
       }

@@ -2,4 +2,4 @@
 '@e2e-dev/core': patch
 ---
 
-Clear the attempt video holder and stop the failed start when an engine's `startVideo` rejects, so `screen.startRecording()` can run afterward.
+Fix `screen.startRecording()` after attempt video fails to start. The runner discards partial footage before letting the screen start a new recording.

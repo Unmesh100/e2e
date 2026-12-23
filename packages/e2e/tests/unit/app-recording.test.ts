@@ -7,6 +7,7 @@ import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/co
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 
 const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
@@ -111,7 +112,7 @@ describe('screen recordings', () => {
 
   it("refuses a span while the attempt's video holds the recorder, and leaves the attempt's video alone", async () => {
     const recordings = sessionRecordings(session(), 'web');
-    await recordings.startAttemptVideo(operation);
+    await recordings.startAttemptVideo(operation, operation);
     await expect(recordings.startSpan('x', operation)).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining("video: 'off'"),
@@ -154,15 +155,61 @@ describe('screen recordings', () => {
   });
 
   it("releases the recorder when the attempt's video fails to start", async () => {
-    const recordings = sessionRecordings(session(), 'web');
-    failStart = true;
-    await expect(recordings.startAttemptVideo(operation)).rejects.toThrow('device refused to record');
-    expect(recordings.spanRunning).toBe(false);
-    expect(calls).toEqual(['start', 'stop']);
-    failStart = false;
-    await recordings.startSpan('x', operation);
-    await recordings.stopSpan(operation, sink());
-    expect(calls).toEqual(['start', 'stop', 'start', 'stop']);
+    let cleanupStarted: () => void = () => undefined;
+    let finishCleanup: () => void = () => undefined;
+    const cleanup = new Promise<void>((resolve) => { cleanupStarted = resolve; });
+    const held = new Promise<void>((resolve) => { finishCleanup = resolve; });
+    const launch = new AbortController();
+    let active = false;
+    let first = true;
+    const engine = defineEngine({
+      name: 'video', version: '1.0.0', platform: 'toy', appIdentity: () => 'video',
+      start: async () => ({
+        launch: async () => ({
+          artifacts: {
+            screenshot: async () => new Blob(['png'], { type: 'image/png' }),
+            startVideo: async () => {
+              if (active) throw new Error('device is still recording');
+              active = true;
+              if (first) {
+                launch.abort();
+                throw new Error('device refused to finish starting');
+              }
+            },
+            stopVideo: async (call) => {
+              call.signal.throwIfAborted();
+              if (first) {
+                cleanupStarted();
+                await held;
+              }
+              const content = first ? 'partial' : 'span';
+              first = false;
+              active = false;
+              return [{ data: new Blob([content], { type: 'video/webm' }), startedAt: '2026-10-27T10:00:00.000Z' }];
+            },
+          },
+          dispose: async () => undefined,
+        }),
+        dispose: async () => undefined,
+      }),
+    });
+    const target = await openEngineSession(engine, { artifactsDir: dir });
+    const recordings = sessionRecordings(target, 'video');
+    const starting = recordings.startAttemptVideo({ ...operation, signal: launch.signal }, operation);
+    try {
+      await Promise.race([cleanup, starting]);
+      await expect(recordings.startSpan('early', operation)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      finishCleanup();
+      await expect(starting).rejects.toThrow('device refused to finish starting');
+      expect(existsSync(path.join(dir, 'video'))).toBe(false);
+      await recordings.startSpan('later', operation);
+      const { videos } = await recordings.stopSpan(operation, sink());
+      expect(videos).toEqual([{ path: path.join(dir, 'recordings', '001-later.webm'), startedAt: '2026-10-27T10:00:00.000Z' }]);
+    } finally {
+      finishCleanup();
+      await starting.catch(() => undefined);
+      await target.close(operation);
+    }
   });
 
   it('fails a stop whose engine wrote no video', async () => {

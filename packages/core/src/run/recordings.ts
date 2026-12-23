@@ -14,6 +14,7 @@ interface Span {
 
 class SessionRecordings {
   private holder: 'attempt' | 'stopping' | Span | undefined;
+  private startingAttempt: Promise<void> | undefined;
   private spans = 0;
 
   constructor(
@@ -25,18 +26,23 @@ class SessionRecordings {
     return typeof this.holder === 'object';
   }
 
-  async startAttemptVideo(operation: EngineCall): Promise<void> {
+  async startAttemptVideo(operation: EngineCall, cleanup: EngineCall): Promise<void> {
     this.holder = 'attempt';
-    try {
-      await this.session.artifacts.startVideo!(diagnosticCall(operation));
-    } catch (cause) {
+    const starting = this.session.artifacts.startVideo!(diagnosticCall(operation)).catch(async (cause: unknown) => {
+      await this.session.artifacts.stopVideo!(cleanup, { discard: true }).catch(() => undefined);
       this.holder = undefined;
-      await this.session.artifacts.stopVideo!(operation).catch(() => undefined);
       throw cause;
+    });
+    this.startingAttempt = starting;
+    try {
+      await starting;
+    } finally {
+      this.startingAttempt = undefined;
     }
   }
 
   async stopAttemptVideo(operation: EngineCall, options?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> {
+    await this.startingAttempt?.catch(() => undefined);
     if (this.holder === 'attempt') this.holder = undefined;
     return this.session.artifacts.stopVideo!(operation, options);
   }
