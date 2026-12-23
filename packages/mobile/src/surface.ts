@@ -1634,17 +1634,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return projected;
   }
 
-  private async viewportFor(read: ViewportSize | undefined, signal: AbortSignal, budget: InputBudget): Promise<ViewportSize> {
+  private async viewportFor(read: ViewportSize | undefined, signal: AbortSignal, budget: InputBudget, allowProbe = true): Promise<ViewportSize> {
     if (read !== undefined && this.options.platform === 'android') return read;
     const known = this.knownViewport;
     if (known !== undefined) {
       if (read === undefined) return known;
       if (!sameScreen(read, known)) {
+        if (!allowProbe) return known;
         const probed = await this.probeViewport(signal, budget);
         if (probed !== undefined && !sameScreen(read, probed)) return known;
       }
       this.knownViewport = read;
       return read;
+    }
+    if (!allowProbe) {
+      throw new EngineError('ENGINE_FAILURE', 'the screen snapshot was truncated or sparse and reported no viewport, so the viewport is unknown and was not probed with a screenshot', { retryable: false });
     }
     const probed = await this.probeViewport(signal, budget);
     if (probed === undefined) {
@@ -1675,7 +1679,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async viewport(operation: EngineCall, budget: InputBudget): Promise<ViewportSize> {
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
-    const { width, height } = this.shownViewport(await this.viewportFor(projected.screen, operation.signal, budget));
+    const { width, height } = this.shownViewport(await this.viewportFor(projected.screen, operation.signal, budget, projected.read.complete));
     return { width, height };
   }
 
@@ -1685,7 +1689,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
-    const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
+    const viewport = await this.viewportFor(projected.screen, operation.signal, budget, projected.read.complete);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);

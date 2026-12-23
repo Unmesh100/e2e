@@ -290,11 +290,13 @@ describe('observation', () => {
   it('withholds screenshots and observation pixels when the snapshot was truncated or sparse', async () => {
     const h = harness();
     let shots = 0;
-    h.fake.respond('capture.screenshot', (args) => {
-      shots += 1;
-      writeFileSync((args as { path: string }).path, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
-      return { path: (args as { path: string }).path };
-    });
+    const respondScreenshot = (target: Harness) =>
+      target.fake.respond('capture.screenshot', (args) => {
+        shots += 1;
+        writeFileSync((args as { path: string }).path, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
+        return { path: (args as { path: string }).path };
+      });
+    respondScreenshot(h);
     await openHandle(h);
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true }));
     await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({
@@ -308,10 +310,31 @@ describe('observation', () => {
     expect(truncated.maskedRegionCount).toBe(0);
     expect(shots).toBe(0);
 
+    const sparse = harness();
+    const blind = harness();
+    respondScreenshot(sparse);
+    respondScreenshot(blind);
+    await openHandle(sparse);
+    await openHandle(blind);
     vi.useFakeTimers();
     try {
-      h.fake.respond('capture.snapshot', () => ({ nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } }));
-      const shot = h.handle.artifacts!.screenshot({}, operation());
+      sparse.fake.respond('capture.snapshot', () => ({
+        nodes: [
+          { ref: '@e1', type: 'application', rect: { x: 0, y: 0, width: 390, height: 844 } },
+          { ref: '@e2', type: 'SecureTextField', label: 'Password', rect: { x: 0, y: 200, width: 390, height: 44 } },
+        ],
+        snapshotQuality: { state: 'sparse' },
+      }));
+      const observing = sparse.handle.observe!({ pixels: true }, operation());
+      await vi.advanceTimersByTimeAsync(4_200);
+      const observedSparse = await observing;
+      expect(observedSparse.truncated).toBe(true);
+      expect(observedSparse.viewport).toEqual({ width: 390, height: 844 });
+      expect(observedSparse.pixels).toBeUndefined();
+      expect(observedSparse.maskedRegionCount).toBe(0);
+      expect(shots).toBe(0);
+
+      const shot = sparse.handle.artifacts!.screenshot({}, operation());
       const refusal = expect(shot).rejects.toMatchObject({
         category: 'configuration',
         code: 'POLICY_DENIED',
@@ -319,12 +342,16 @@ describe('observation', () => {
       });
       await vi.advanceTimersByTimeAsync(4_200);
       await refusal;
-      const observing = h.handle.observe!({ pixels: true }, operation());
+      expect(shots).toBe(0);
+
+      blind.fake.respond('capture.snapshot', () => ({ nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } }));
+      const blindObserve = blind.handle.observe!({ pixels: true }, operation());
+      const noGeometry = expect(blindObserve).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('reported no viewport'),
+      });
       await vi.advanceTimersByTimeAsync(4_200);
-      const sparse = await observing;
-      expect(sparse.truncated).toBe(true);
-      expect(sparse.pixels).toBeUndefined();
-      expect(sparse.maskedRegionCount).toBe(0);
+      await noGeometry;
       expect(shots).toBe(0);
     } finally {
       vi.useRealTimers();
