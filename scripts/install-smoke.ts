@@ -1,27 +1,3 @@
-/**
- * Install the packed runner, recorder, and web, mobile, and desktop engines
- * in a fresh project outside the repository, then reinstall from the lockfile.
- * Typecheck the recorder and a custom mobile tool, emit the declaration of a
- * config that infers its engines, and run a TypeScript test through the
- * installed CLI. `@e2e-dev/core` is packed too and reaches the
- * project only through `e2e`'s dependency and the engines' peer, as it does
- * for a user, and the install must hold one copy of it: two would split the
- * error classes and the engine registry between the runner and the engines.
- * A second project installs `@e2e-dev/core` and the engines without `e2e`,
- * as a program that drives a browser or device with core alone does, and
- * imports each engine's main entry there.
- *
- * pnpm 11 and later fail an install on any dependency build script the
- * project has not decided on (`ERR_PNPM_IGNORED_BUILDS`), and write a
- * `pnpm-workspace.yaml` asking for the decision. Either one fails this
- * check. `check-install-scripts.ts` names the package that would cause it;
- * this proves the install itself.
- *
- * Usage: `node scripts/install-smoke.ts <pnpm major or version>` after
- * `pnpm run build`, e.g. `node scripts/install-smoke.ts 11`. Needs the npm
- * registry for the published dependencies. Exits 1 naming what failed.
- */
-
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,7 +10,7 @@ if (pnpmVersion === undefined) {
   process.exit(2);
 }
 
-const PACKAGES = ['core', 'dom', 'e2e', 'otel', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64', 'desktop/npm/win32-x64'] as const;
+const PACKAGES = ['core', 'dom', 'e2e', 'electron', 'otel', 'web', 'mobile', 'desktop', 'desktop/npm/darwin-arm64', 'desktop/npm/darwin-x64', 'desktop/npm/win32-x64'] as const;
 
 const root = mkdtempSync(join(tmpdir(), 'e2e-install-smoke-'));
 const tarballs = join(root, 'tarballs');
@@ -44,9 +20,7 @@ mkdirSync(tarballs);
 mkdirSync(join(project, 'tests'), { recursive: true });
 mkdirSync(coreOnly);
 
-/** Runs `command` in `cwd`; returns its exit code and combined output. */
 function run(cwd: string, command: string, args: readonly string[]): { status: number; output: string } {
-  // pnpm's release-age gate would block a dependency bump for a day; this check is about build scripts.
   const env = { ...process.env, E2E_TELEMETRY_DISABLED: '1', pnpm_config_minimum_release_age: '0' };
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', shell: process.platform === 'win32' });
   return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}` };
@@ -66,15 +40,9 @@ try {
     if (packed.status !== 0) throw new Error(`pnpm pack failed in packages/${name}:\n${packed.output}`);
   }
   const files = readdirSync(tarballs);
-  // The version follows the prefix, so `e2e-dev-desktop-` never takes `e2e-dev-desktop-darwin-arm64-`.
   const tarball = (prefix: string): string => `file:${join(tarballs, files.find((file) => file.startsWith(prefix) && /^[\d.]/.test(file.slice(prefix.length)))!)}`;
-  // `e2e` names its exact `@e2e-dev/core`, which the registry has not published yet: the override serves the tarball.
-  // So are the desktop engine's platform packages, which carry no driver when packed off a release. Off the platform they
-  // match, an install from the registry skips them by `os` and `cpu`; a skipped `file:` override breaks pnpm 11's
-  // frozen reinstall instead (ENOTDIR), so there the override drops them.
   const platformPackage = (name: string, platform: NodeJS.Platform, arch: string): string =>
     process.platform === platform && process.arch === arch ? JSON.stringify(tarball(`e2e-dev-${name}-`)) : '"-"';
-  // Hoisting would hide undeclared imports in the recorder's published types.
   const workspaceYaml = `hoist: false\noverrides:\n  '@e2e-dev/core': ${JSON.stringify(tarball('e2e-dev-core-'))}\n  '@e2e-dev/dom': ${JSON.stringify(tarball('e2e-dev-dom-'))}\n  '@e2e-dev/desktop-darwin-arm64': ${platformPackage('desktop-darwin-arm64', 'darwin', 'arm64')}\n  '@e2e-dev/desktop-darwin-x64': ${platformPackage('desktop-darwin-x64', 'darwin', 'x64')}\n  '@e2e-dev/desktop-win32-x64': ${platformPackage('desktop-win32-x64', 'win32', 'x64')}\n${driverVersion ? `  agent-device: ${JSON.stringify(driverVersion)}\n` : ''}`;
   writeFileSync(join(project, 'pnpm-workspace.yaml'), workspaceYaml);
   writeFileSync(
@@ -89,6 +57,7 @@ try {
         '@e2e-dev/web': tarball('e2e-dev-web-'),
         '@e2e-dev/mobile': tarball('e2e-dev-mobile-'),
         '@e2e-dev/desktop': tarball('e2e-dev-desktop-'),
+        '@e2e-dev/electron': tarball('e2e-dev-electron-'),
         typescript: mobileManifest.devDependencies['typescript'],
         '@types/node': mobileManifest.devDependencies['@types/node'],
         '@types/json-schema': '7.0.15',
@@ -99,7 +68,7 @@ try {
   );
   writeFileSync(
     join(project, 'e2e.config.ts'),
-    "import type { E2EConfig } from 'e2e';\nimport { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' });\n\nexport default { targets: [{ name: 'local', engine }] } satisfies E2EConfig;\n",
+    "import type { E2EConfig } from 'e2e';\nimport { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none', appIdentity: () => 'empty' });\n\nexport default { targets: [{ name: 'local', engine }] } satisfies E2EConfig;\n",
   );
   writeFileSync(
     join(project, 'tests', 'smoke.e2e.ts'),
@@ -107,6 +76,10 @@ try {
   );
 
   writeFileSync(join(project, 'otel-types.ts'), "export type { AiTraceDocument } from '@e2e-dev/otel';\n");
+  writeFileSync(
+    join(project, 'electron-types.ts'),
+    "import { electron } from '@e2e-dev/electron';\n\nexport const engine = electron({ app: { appPath: '.' } });\n",
+  );
   writeFileSync(join(project, 'mobile-types.ts'), `
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -114,8 +87,8 @@ import { defineTool } from 'e2e/agent';
 import { mobile, type DeviceSessionClient, type MobileContext } from '@e2e-dev/mobile';
 import { unstable_deviceSession } from '@e2e-dev/mobile/tools';
 
-const iphone = mobile({ platform: 'ios' });
-const pixel = mobile({ platform: 'android' });
+const iphone = mobile({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } });
+const pixel = mobile({ platform: 'android', app: { bundleId: 'com.android.settings' } });
 export const mobileData = defineTool(tool({
   description: 'Turn cellular mobile data on or off. Wi-Fi is not affected.',
   inputSchema: z.object({ on: z.boolean() }),
@@ -141,8 +114,6 @@ export async function checkContext(context: MobileContext) {
 }
 `);
 
-  // pnpm links `@e2e-dev/core` only inside the engines' own folders, so a
-  // declaration that names a core type has no path this project can import (TS2883).
   writeFileSync(join(project, 'engines.config.ts'), `
 import { desktop } from '@e2e-dev/desktop';
 import { mobile } from '@e2e-dev/mobile';
@@ -151,9 +122,9 @@ import type { E2EConfig } from 'e2e';
 
 export default {
   targets: [
-    { name: 'web', engine: web() },
-    { name: 'ios', engine: mobile({ platform: 'ios' }) },
-    { name: 'mac', engine: desktop() },
+    { name: 'web', engine: web({ app: { url: 'http://localhost:3000' } }) },
+    { name: 'ios', engine: mobile({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }) },
+    { name: 'mac', engine: desktop({ app: { bundleId: 'com.apple.calculator' } }) },
   ],
 } satisfies E2EConfig;
 `);
@@ -161,7 +132,7 @@ export default {
   for (const [step, args] of [
     ['pnpm install', ['install']],
     ['pnpm install --frozen-lockfile', ['install', '--frozen-lockfile']],
-    ['recorder and mobile tool types', ['exec', 'tsc', '--noEmit', '--strict', '--skipLibCheck', 'false', '--types', 'node,json-schema', '--module', 'NodeNext', '--target', 'ES2024', 'otel-types.ts', 'mobile-types.ts']],
+    ['recorder, electron, and mobile tool types', ['exec', 'tsc', '--noEmit', '--strict', '--skipLibCheck', 'false', '--types', 'node,json-schema', '--module', 'NodeNext', '--target', 'ES2024', 'otel-types.ts', 'electron-types.ts', 'mobile-types.ts']],
     ['config declaration', ['exec', 'tsc', '--declaration', '--emitDeclarationOnly', '--outDir', 'types', '--strict', '--skipLibCheck', '--types', 'node', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--target', 'ES2024', 'engines.config.ts']],
     ['e2e run', ['exec', 'e2e', 'run', '--workers', '1']],
   ] as const) {
@@ -176,11 +147,11 @@ export default {
     if (args[0] === 'install') {
       const copies = readdirSync(join(project, 'node_modules', '.pnpm')).filter((dir) => dir.startsWith('@e2e-dev+core@'));
       if (copies.length !== 1) problems.push(`${step} installed ${copies.length} copies of @e2e-dev/core: ${copies.join(', ')}`);
+      if (!existsSync(join(project, 'node_modules', 'e2e', 'docs', 'index.mdx'))) problems.push(`${step} installed e2e without its docs pages`);
     }
     if (driverVersion && args[0] === 'install') {
       const graph = pnpm(['list', 'agent-device', '--depth', 'Infinity', '--json']);
       const versions: string[] = [];
-      /** Collects driver copies without confusing their parents' versions. */
       function collect(value: unknown): void {
         if (!value || typeof value !== 'object') return;
         for (const [key, child] of Object.entries(value)) {
@@ -207,7 +178,11 @@ export default {
       }),
     );
     writeFileSync(join(coreOnly, 'main-entries.mjs'), `
-for (const [name, factory, options] of [['@e2e-dev/web', 'web', undefined], ['@e2e-dev/mobile', 'mobile', { platform: 'ios' }], ['@e2e-dev/desktop', 'desktop', undefined]]) {
+for (const [name, factory, options] of [
+  ['@e2e-dev/web', 'web', { app: { url: 'http://localhost:3000' } }],
+  ['@e2e-dev/mobile', 'mobile', { platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }],
+  ['@e2e-dev/desktop', 'desktop', { app: { bundleId: 'com.apple.calculator' } }],
+]) {
   const entry = await import(name);
   entry[factory](options);
   try {
@@ -236,5 +211,5 @@ if (problems.length > 0) {
   process.stderr.write(`${problems.join('\n\n')}\n`);
   process.exitCode = 1;
 } else {
-  process.stdout.write(`install smoke: pnpm ${pnpmVersion} installs ${PACKAGES.join(', ')} with no build scripts, typechecks the recorder and a mobile tool, emits a config's declaration, runs a TypeScript test, and loads the engines' main entries without e2e\n`);
+  process.stdout.write(`install smoke: pnpm ${pnpmVersion} installs ${PACKAGES.join(', ')} with no build scripts, typechecks the recorder, the Electron engine, and a mobile tool, emits a config's declaration, runs a TypeScript test, and loads the engines' main entries without e2e\n`);
 }

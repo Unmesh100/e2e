@@ -1,24 +1,14 @@
-/** The agents a test pins and the targets it is scoped to, checked against the config before any process starts. */
-
 import { CollectionError } from '@e2e-dev/core/lib/internal/errors';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
 import type { ResolvedConfig } from '../config/project.ts';
 import type { CollectedTest } from './collect.ts';
 import { groupChain } from './registry.ts';
 
-/** What a test's nearest layer that sets each says: the test, then its groups from the innermost out. */
 export interface ConfiguredNames {
   readonly pin: readonly string[] | undefined;
   readonly targets: readonly string[] | undefined;
 }
 
-/**
- * The agents `test` pins and the targets it is scoped to. A name the config
- * does not define is a collection error: a pin names configured agents, or
- * the test never runs. Targets are checked against every target the config
- * declares, not the ones `--target` kept: a test scoped to a target this run
- * left out is valid, and unselected.
- */
 export function configuredNames(test: CollectedTest, config: ResolvedConfig): ConfiguredNames {
   let pin: readonly string[] | undefined;
   let targets: readonly string[] | undefined;
