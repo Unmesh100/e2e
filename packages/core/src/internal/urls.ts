@@ -330,7 +330,7 @@ export function resolveNavigationUrl(input: string, base: NormalizedBaseUrl | un
  * as `vercel.app`, which it reads as one site.
  */
 export function siteOf(hostname: string): string {
-  const host = hostname.toLowerCase();
+  const host = withoutRootDot(hostname.toLowerCase());
   if (host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
   const labels = host.split('.');
   if (labels.length <= 2) return host;

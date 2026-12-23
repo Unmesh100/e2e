@@ -340,6 +340,9 @@ describe('siteOf and sameSite', () => {
     expect(siteOf('shop.example.co.uk')).toBe('example.co.uk');
     expect(siteOf('example.co.uk')).toBe('example.co.uk');
     expect(siteOf('Example.COM')).toBe('example.com');
+    expect(siteOf('app.example.com.')).toBe('example.com');
+    expect(siteOf('shop.example.co.uk.')).toBe('example.co.uk');
+    expect(siteOf('example.com.')).toBe('example.com');
   });
 
   it('treats loopback names and IP literals as sites of their own', () => {
@@ -354,6 +357,8 @@ describe('siteOf and sameSite', () => {
     expect(sameSite('http://127.0.0.1:4000/api', '127.0.0.1')).toBe(true);
     expect(sameSite('http://localhost:4000/', '127.0.0.1')).toBe(false);
     expect(sameSite('https://evil.test/', 'tester.army')).toBe(false);
+    expect(sameSite('https://evil.com./x', 'example.com')).toBe(false);
+    expect(sameSite('https://sub.example.com./x', 'example.com')).toBe(true);
     expect(sameSite('null', 'tester.army')).toBe(false);
   });
 });
