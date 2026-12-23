@@ -765,6 +765,10 @@ const SERVED: Record<string, string> = {
   globalThis.taps = [];
   for (const type of ['touchstart', 'click']) document.addEventListener(type, (event) => taps.push(type + ':' + event.target.id), { capture: true, passive: true });
 </script>`,
+  '/inert-swipe': `<title>Inert swipe</title>
+<div id="feed" style="height: 150px; overflow: auto"><div style="height: 2000px">Rows</div></div>
+<dialog style="margin: 0; top: -500px; height: 100px">Modal</dialog>
+<script>document.querySelector('dialog').showModal();</script>`,
   '/drag-source-disabled': `<title>Drag source disabled</title><style>body { margin: 0 }</style>
 <button id="card" style="position: fixed; left: 20px; top: 20px; width: 80px; height: 40px">Card</button>
 <div role="region" aria-label="Drop" style="position: fixed; left: 220px; top: 20px; width: 80px; height: 40px">Drop</div>
@@ -1048,6 +1052,15 @@ describe('electron({ touchscreen: true }) through the public API', () => {
     await expect.poll(() => screen.evaluate(() => innerWidth)).toBeGreaterThan(width);
     await expect(screen.swipe({ from: { x: 80, y: 120 }, to: { x: 80, y: 100 }, duration: 180 })).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('too short') });
     expect(await screen.evaluate(() => window.taps)).toEqual([]);
+  });
+
+  it('refuses to swipe the feed while an off-screen modal makes it inert', async () => {
+    const { screen } = await openOn('/inert-swipe');
+    await expect(screen.locator('#feed').swipe({ direction: 'down', timeout: 3_000 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('it is inert'),
+    });
+    expect(await screen.evaluate(() => document.getElementById('feed')?.scrollTop)).toBe(0);
   });
 
   it('follows a link a touch tap opens, so the next step reads the new page', async () => {

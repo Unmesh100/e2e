@@ -244,6 +244,21 @@ describe('a modal dialog', () => {
     await expect(screen.locator('output')).toHaveText('0');
   });
 
+  it('refuses a mouse drag onto the inert background before pressing its source', async () => {
+    await using context = await launchApp(oneWindow(`<title>Page</title>
+      <button id="drop">Drop</button>
+      <dialog id="modal"><button id="source" onpointerdown="document.querySelector('output').value++">Source</button><output>0</output></dialog>`));
+    await context.app.open();
+    const { screen } = context;
+    await showModals(screen, ['modal']);
+
+    await expect(screen.locator('#source').dragTo(screen.locator('#drop'), REFUSAL_WAIT)).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('the drop target cannot take the action: it is inert'),
+    });
+    await expect(screen.locator('output')).toHaveText('0');
+  });
+
   it('takes input only in the top modal dialog, and in the one below once the top one closes', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <dialog id="lower" style="width: 300px; height: 200px">${select('under')}</dialog>

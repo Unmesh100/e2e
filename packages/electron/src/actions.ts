@@ -14,7 +14,7 @@ import {
   type SwipeAction,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { actionablePoint, checkStable, contentBox, waitReady, whole, type Box, type WaitTarget } from './actionability.ts';
+import { actionablePoint, checkStable, contentBox, INERT_REASON, isAxInert, waitReady, whole, type Box, type WaitTarget } from './actionability.ts';
 import { answerWithin, type Budget } from './budget.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DevTools } from './devtools.ts';
@@ -424,6 +424,7 @@ async function checkFolderUpload(step: Step, backendNodeId: number, count: numbe
 }
 
 async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>, directory: boolean): Promise<void> {
+  const point = await actionablePoint(step, true, { stable: step.context.touchscreen });
   const { session } = step.window.page;
   let opened: (event: Protocol.Page.FileChooserOpenedEvent) => void = () => undefined;
   const chooser = new Promise<Protocol.Page.FileChooserOpenedEvent>((resolve) => {
@@ -432,7 +433,7 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
   const stopListening = session.on('Page.fileChooserOpened', (event) => opened(event));
   await session.send('Page.setInterceptFileChooserDialog', { enabled: true });
   try {
-    await primaryTap(step, await actionablePoint(step, true, { stable: step.context.touchscreen }));
+    await primaryTap(step, point);
     const { backendNodeId, mode } = await withTimeout(chooser, Math.max(1, step.deadline.remaining()), () => notActionable('the element is not a file input, and clicking it opened no file chooser'));
     if (backendNodeId === undefined) throw notActionable('the file chooser the element opened belongs to no input in the window');
     if (count > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${count}`);
@@ -452,8 +453,11 @@ function isGone(cause: unknown): boolean {
 async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
   const target = await step.devtools.backendNodeOf(step.window.page, step.context.windows.bind(action.target, step.context.screen).node);
   if (step.context.touchscreen) return touchDragTo(step, target);
-  await drag(step.budget, step.window, await actionablePoint(step, true), () =>
-    actionablePoint({ ...step, backendNodeId: target }, false).catch((cause: unknown) => {
+  const source = await actionablePoint(step, true);
+  const dropTarget = { ...step, backendNodeId: target };
+  if (await isAxInert(dropTarget)) throw notActionable(`the drop target cannot take the action: ${INERT_REASON}`);
+  await drag(step.budget, step.window, source, () =>
+    actionablePoint(dropTarget, false).catch((cause: unknown) => {
       if (cause instanceof EngineError && cause.code === 'NOT_ACTIONABLE') {
         throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `the drop target ${cause.message.replace(/^the element /, '')}, and the source was already pressed`, { retryable: false, cause });
       }
@@ -541,8 +545,8 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
     negated: false,
     evaluate: async () => {
       const state = await devtools.callOn(window.page, backendNodeId, 'checkEnabled', false);
-      if (!state.ok) {
-        reason = state.reason;
+      if (!state.ok || await isAxInert(step)) {
+        reason = state.ok ? INERT_REASON : state.reason;
         return false;
       }
       if (covered) await devtools.callOn(window.page, backendNodeId, 'scrollIntoView');
@@ -582,7 +586,7 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
       const box = await contentBox(step);
       const shown = await devtools.visibleBox(window.page, backendNodeId);
       const next = box === undefined || shown === null ? undefined : touchSwipePath(shown, totalOf(box) / drags, action.direction, viewport, zoom);
-      if (next === undefined) return undefined;
+      if (next === undefined || await isAxInert(step)) return undefined;
       return (await devtools.callOn(window.page, backendNodeId, 'hitTest', next.from.x, next.from.y)).ok ? next : undefined;
     } catch (cause) {
       if (isGone(cause) && !tornDown(cause)) return undefined;

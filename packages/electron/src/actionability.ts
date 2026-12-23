@@ -23,9 +23,9 @@ type ReadinessCheck = { [K in keyof NodeOps]: ReturnType<NodeOps[K]> extends Rea
 
 const INERT_REASONS = new Set(['activeModalDialog', 'inertElement']);
 
-const INERT_REASON = 'it is inert (a modal or the app blocks it)';
+export const INERT_REASON = 'it is inert (a modal or the app blocks it)';
 
-async function blocked(target: WaitTarget): Promise<boolean> {
+export async function isAxInert(target: WaitTarget): Promise<boolean> {
   const { nodes } = await target.window.page.session.send('Accessibility.getPartialAXTree', { backendNodeId: target.backendNodeId, fetchRelatives: false });
   return nodes[0]?.ignoredReasons?.some((reason) => INERT_REASONS.has(reason.name)) === true;
 }
@@ -48,7 +48,7 @@ export async function waitReady<K extends ReadinessCheck>(target: WaitTarget, ch
     negated: false,
     evaluate: async () => {
       const state: Readiness = await target.devtools.callOn(target.window.page, target.backendNodeId, check, ...args);
-      if (state.ok && !(await blocked(target))) return true;
+      if (state.ok && !(await isAxInert(target))) return true;
       reason = state.ok ? INERT_REASON : state.reason;
       return false;
     },
@@ -69,7 +69,7 @@ export async function actionablePoint(
   const probe = async (): Promise<ViewportPoint | string> => {
     const state = await devtools.callOn(window.page, backendNodeId, 'checkEnabled', enabled);
     if (!state.ok) return state.reason;
-    if (await blocked(target)) return INERT_REASON;
+    if (await isAxInert(target)) return INERT_REASON;
     if (scroll && covered) await devtools.callOn(window.page, backendNodeId, 'scrollIntoView');
     else if (scroll) await session.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => devtools.callOn(window.page, backendNodeId, 'scrollIntoView'));
     let own = await contentBox(target);
