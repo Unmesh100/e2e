@@ -81,7 +81,7 @@ async function listen() {
       res.writeHead(200, { 'Content-Encoding': 'gzip', 'Content-Length': body.length });
       res.end(body);
     } else if (req.url === '/corrupt') {
-      res.writeHead(200, { 'Content-Encoding': 'gzip' });
+      res.writeHead(200, { 'Content-Encoding': 'gzip', 'Set-Cookie': 'session=renewed; Path=/' });
       res.end('{"ok":true}');
     } else if (req.url === '/encoded') {
       res.writeHead(200, { 'Content-Encoding': 'custom' });
@@ -569,7 +569,7 @@ describe('direct Chromium services', () => {
     expect(errors).toEqual([]);
   });
 
-  it('decodes supported route.fetch encodings, keeps the upstream encoding headers, and rejects an undecodable body', async () => {
+  it('decodes supported route.fetch encodings, keeps the upstream encoding headers, and rejects an undecodable body after storing its cookies', async () => {
     const { manager, errors } = network();
     await manager.attachSession(session);
     await navigate(session);
@@ -594,6 +594,7 @@ describe('direct Chromium services', () => {
       await route.fulfill({ body });
     }, call());
     expect(await evaluate("fetch('/corrupt').then(r => r.text())")).toContain("route.fetch failed: failed to decompress 'gzip' encoding: Error: incorrect header check");
+    expect(await evaluate('document.cookie')).toContain('session=renewed');
     expect(errors).toEqual([]);
   });
 
@@ -807,6 +808,30 @@ describe('direct Chromium services', () => {
     }, session.sessionId);
     expect(manager['sessions'].get(session)?.redirects.size).toBe(0);
     connection.detachSession(worker.sessionId);
+  });
+
+  it('continues a cross-origin redirect hop paused before Chromium announces it, without routing it', async () => {
+    const { manager } = network();
+    await manager.attachSession(session);
+    const routed: string[] = [];
+    await manager.addRoute('**/*', (route) => {
+      routed.push(route.request.url);
+      return route.continue();
+    }, call());
+    using send = vi.spyOn(connection, 'send').mockResolvedValue({});
+    const first = { url: resolveUrl('/orders'), method: 'POST', headers: {}, postData: 'sku=1' };
+    const second = { ...first, url: other.origin + '/eu/orders' };
+    const requestId = 'cross-origin-redirect';
+    const initiator = { type: 'script' };
+    session.emit('Network.requestWillBeSent', { requestId, request: first, initiator });
+    session.emit('Fetch.requestPaused', { requestId: 'first', networkId: requestId, request: first });
+    session.emit('Fetch.requestPaused', { requestId: 'second', networkId: requestId, request: second });
+    session.emit('Network.requestWillBeSent', {
+      requestId, request: second, initiator, redirectResponse: { url: first.url, status: 307, headers: {} },
+    });
+    session.emit('Network.loadingFinished', { requestId });
+    expect(routed).toEqual([first.url]);
+    expect(send).toHaveBeenCalledWith('Fetch.continueRequest', { requestId: 'second' }, session.sessionId);
   });
 
   it('reads and releases an iframe document that finishes in a different renderer', async () => {
