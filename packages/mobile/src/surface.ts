@@ -2646,6 +2646,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private async maskedScreenshot(operation: EngineCall, budget: InputBudget): Promise<{ data: Uint8Array; masked: number }> {
     const projected = this.project(await this.snapshotOrEmpty(operation, false, budget));
+    if (!projected.read.complete) {
+      throw new ConfigurationError('POLICY_DENIED', 'the screen snapshot was truncated or sparse, so a secure field may be missing from it; the screenshot is withheld');
+    }
     const secure = secureBounds(projected);
     if (secure === undefined) {
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
@@ -2678,6 +2681,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     capture: ScreenshotCapture,
     budget: InputBudget,
   ): Promise<{ pixels?: ObservationPixels; masked: number } | undefined> {
+    if (!projected.read.complete) return { masked: 0 };
     const secure = secureBounds(projected);
     if (secure === undefined) return { masked: 0 };
     let shot: { data: Uint8Array; density: number | undefined };
