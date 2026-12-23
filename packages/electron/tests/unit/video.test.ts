@@ -97,11 +97,9 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
   it('encodes the repeats of a still window as it stays still, not all at once when the recording stops', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-video-'));
     directories.push(directory);
-    // An encoder that copies every frame into its output file as it takes it.
     const encoder = path.join(directory, 'ffmpeg.sh');
     writeFileSync(encoder, '#!/bin/sh\nfor output; do :; done\ncat > "$output"\n', { mode: 0o755 });
     const output = path.join(directory, 'video.webm');
-    // Every frame is the three bytes the fake screenshot decodes to.
     const frames = (): number => (statSync(output, { throwIfNoEntry: false })?.size ?? 0) / 3;
     const until = async (count: number): Promise<void> => {
       const deadline = Date.now() + 5_000;
@@ -110,21 +108,17 @@ describe.skipIf(process.platform === 'win32')('Recorder', () => {
         await wait(20);
       }
     };
-    // The ticker and the frame timeline move only when the test advances the clock.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
     const recorder = new Recorder(encoder, directory, 'video.webm', () => true);
     try {
       recorder.follow(new FakePage().asTarget());
-      // The window as it stands once shown, then nothing: a window that does not repaint sends no screencast frame.
       await until(1);
       vi.advanceTimersByTime(1_000);
-      // A second of the 25 fps timeline is encoded before stop() runs.
       await until(25);
       expect(frames()).toBe(25);
       expect(await recorder.stop()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
-      // A failure before stop() leaves the encoder running: end it either way.
       await recorder.abandon();
     }
   });

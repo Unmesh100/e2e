@@ -159,7 +159,6 @@ class FrameEncoder {
   private stderr = '';
   private failure: Error | undefined;
   private readonly exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
-  /** Repeats the last frame while the window paints nothing so a long still stretch encodes as it happens instead of piling up at close. */
   private readonly ticker: ReturnType<typeof setInterval>;
 
   constructor(
@@ -243,7 +242,6 @@ class FrameEncoder {
     while (this.written < due) this.write(this.last);
   }
 
-  /** Queues a single frame behind prior writes. */
   private write(jpeg: Buffer): void {
     this.written += 1;
     this.pending += 1;
