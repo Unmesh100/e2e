@@ -173,7 +173,7 @@ export function toolContract(
     signature: redact(signature),
     readOnly,
     project,
-    inputSchema: redactSchema(schema, redact, `the input schema of tool ${JSON.stringify(redact(name))}`) as JSONSchema7,
+    inputSchema: structuredSchema(schema, redact, `the input schema of tool ${JSON.stringify(redact(name))}`),
   };
 }
 
@@ -202,8 +202,60 @@ function isSchemaTypeToken(value: unknown): boolean {
   return true;
 }
 
-function schemaCycle(subject: string): ConfigurationError {
-  return new ConfigurationError('POLICY_DENIED', `${subject} contains a reference cycle, so it was not sent: remove the cycle`);
+function schemaCycle(subject: string, cause?: unknown): ConfigurationError {
+  return new ConfigurationError('POLICY_DENIED', `${subject} contains a reference cycle, so it was not sent: remove the cycle`, cause === undefined ? {} : { cause });
+}
+
+function schemaTooDeep(subject: string, cause?: unknown): ConfigurationError {
+  return new ConfigurationError(
+    'POLICY_DENIED',
+    `${subject} is nested too deep to mask secret values, so it was not sent: flatten it, or move the nested part into $defs`,
+    cause === undefined ? {} : { cause },
+  );
+}
+
+function assertPlainSchema(value: unknown, path: WeakSet<object>, subject: string): void {
+  if (typeof value !== 'object' || value === null) return;
+  if (!holdsPlainData(value)) {
+    throw new ConfigurationError('POLICY_DENIED', `${subject} contains a value that is not plain schema data, so it was not sent: use plain JSON Schema objects`);
+  }
+  if (path.has(value)) throw schemaCycle(subject);
+  path.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const descriptors = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
+      const lengthValue: unknown = descriptors['length']?.value;
+      const length = typeof lengthValue === 'number' ? lengthValue : 0;
+      for (const [key, descriptor] of Object.entries(descriptors)) {
+        if (SCHEMA_INDEX.test(key) && Number(key) < length) assertPlainSchema(descriptor.value, path, subject);
+      }
+      return;
+    }
+    const descriptors = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
+    for (const descriptor of Object.values(descriptors)) {
+      if (descriptor.enumerable === true) assertPlainSchema(descriptor.value, path, subject);
+    }
+  } finally {
+    path.delete(value);
+  }
+}
+
+function structuredSchema(schema: unknown, redact: (text: string) => string, subject: string): JSONSchema7 {
+  const masked = redactSchema(schema, redact, subject);
+  assertPlainSchema(masked, new WeakSet(), subject);
+  return masked as JSONSchema7;
+}
+
+function schemaJsonText(schema: unknown, subject: string): string {
+  try {
+    redactSchema(schema, (text) => text, subject);
+    assertPlainSchema(schema, new WeakSet(), subject);
+    return JSON.stringify(schema, null, 2);
+  } catch (cause) {
+    if (cause instanceof RangeError) throw schemaTooDeep(subject, cause);
+    if (cause instanceof TypeError && cause.message.includes('circular')) throw schemaCycle(subject, cause);
+    throw cause;
+  }
 }
 
 function rewriteSchemaData(
@@ -224,7 +276,7 @@ function rewriteSchemaData(
   try {
     if (Array.isArray(value)) return rewriteDataArray(value, redact, path, subject);
     const descriptors = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
-    const next: Record<string, PropertyDescriptor> = {};
+    const next: Record<string, PropertyDescriptor> = Object.create(null) as Record<string, PropertyDescriptor>;
     let changed = false;
     for (const [key, descriptor] of Object.entries(descriptors)) {
       if (descriptor.enumerable !== true) {
@@ -278,7 +330,7 @@ function rewriteSchemaMap(
   path.add(value);
   try {
     const descriptors = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
-    const next: Record<string, PropertyDescriptor> = {};
+    const next: Record<string, PropertyDescriptor> = Object.create(null) as Record<string, PropertyDescriptor>;
     let changed = false;
     for (const [key, descriptor] of Object.entries(descriptors)) {
       if (descriptor.enumerable !== true) {
@@ -308,7 +360,7 @@ function rewriteSchemaObject(
   subject: string,
 ): unknown {
   const descriptors = Object.getOwnPropertyDescriptors(value) as Record<string, PropertyDescriptor>;
-  const next: Record<string, PropertyDescriptor> = {};
+  const next: Record<string, PropertyDescriptor> = Object.create(null) as Record<string, PropertyDescriptor>;
   let changed = false;
   const keep = (key: string, descriptor: PropertyDescriptor, nextValue: unknown, keyChanged = false): void => {
     if (!keyChanged && Object.is(nextValue, descriptor.value)) {
@@ -384,11 +436,7 @@ export function redactSchema(value: unknown, redact: (text: string) => string, s
     return rewriteSchema(value, redact, new WeakSet(), subject);
   } catch (cause) {
     if (!(cause instanceof RangeError)) throw cause;
-    throw new ConfigurationError(
-      'POLICY_DENIED',
-      `${subject} is nested too deep to mask secret values, so it was not sent: flatten it, or move the nested part into $defs`,
-      { cause },
-    );
+    throw schemaTooDeep(subject, cause);
   }
 }
 
@@ -429,7 +477,7 @@ export function describeToolDetail(name: string, tool: ToolSet[string], readOnly
     toolDescription(name, tool),
     '',
     'Arguments (JSON Schema):',
-    JSON.stringify(toolJsonSchema(tool), null, 2),
+    schemaJsonText(toolJsonSchema(tool), `the input schema of tool ${JSON.stringify(name)}`),
   ].join('\n');
 }
 

@@ -35,7 +35,7 @@ import { SessionHost } from '../../src/session/host.ts';
 import { validateOpenSessionOptions } from '../../src/session/open-options.ts';
 import { SessionOutput } from '../../src/session/output.ts';
 import { sessionHints } from '../../src/session-tools/surface.ts';
-import { redactResult, redactSchema, toolContract } from '../../src/session-tools/tools.ts';
+import { describeToolDetail, redactResult, redactSchema, toolContract } from '../../src/session-tools/tools.ts';
 import { liveSessionEvent } from '../../src/telemetry/events.ts';
 import { Telemetry } from '../../src/telemetry/telemetry.ts';
 import { gate } from '../helpers/gate.ts';
@@ -329,6 +329,11 @@ describe('daemon IPC, security, and redaction', () => {
     expect(masked.properties['getter']).toBe(getter);
     expect(masked.properties['proxy']).toBe(proxy);
     expect(masked.properties['<secret:key>']).toEqual({ type: 'string', default: '<secret:key>', 'x-<secret:key>': '<secret:key>' });
+    const protoSchema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string","description":"hunter2"},"note":{"description":"hunter2"}}}') as Record<string, unknown>;
+    const protoMasked = redactSchema(protoSchema, redact) as { properties: Record<string, unknown> };
+    expect(Object.hasOwn(protoMasked.properties, '__proto__')).toBe(true);
+    expect(protoMasked.properties['__proto__']).toEqual({ type: 'string', description: '<secret:key>' });
+    expect(protoMasked.properties['note']).toEqual({ description: '<secret:key>' });
 
     let deep: Record<string, unknown> = { type: 'string', description: 'deep' };
     for (let level = 0; level < 50_000; level += 1) deep = { type: 'object', properties: { inner: deep } };
@@ -349,6 +354,34 @@ describe('daemon IPC, security, and redaction', () => {
     } as never;
     expect(() => toolContract('inspect', deepTool, false, true, redact)).toThrow(
       expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('the input schema of tool "inspect" is nested too deep') }),
+    );
+    expect(() => describeToolDetail('inspect', deepTool, false)).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('the input schema of tool "inspect" is nested too deep') }),
+    );
+
+    class TokenDefault {
+      readonly token = 'hunter2';
+    }
+    const classTool = {
+      description: 'Inspects',
+      inputSchema: {
+        '~standard': {
+          version: 1,
+          vendor: 'test',
+          validate: (value: unknown) => ({ value }),
+          jsonSchema: {
+            input: () => ({ type: 'object', properties: { note: { type: 'string', default: new TokenDefault() } } }),
+            output: () => ({ type: 'object' }),
+          },
+        },
+      },
+      execute: async () => 'ok',
+    } as never;
+    expect(() => toolContract('inspect', classTool, false, true, redact)).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('not plain schema data') }),
+    );
+    expect(() => describeToolDetail('inspect', classTool, false)).toThrow(
+      expect.objectContaining({ code: 'POLICY_DENIED', message: expect.stringContaining('not plain schema data') }),
     );
 
     const cyclic: Record<string, unknown> = { type: 'object', properties: {} };
