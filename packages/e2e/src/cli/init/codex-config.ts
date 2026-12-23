@@ -67,8 +67,6 @@ function setLaunchValue(text: string, keys: readonly string[], value: string | r
     offset = container.range[1] - 1;
     insertion = `${container.body.length > 0 ? ', ' : ''}${assignment}`;
   } else {
-    // A table header on the last line, with no newline after it, takes its keys at the end of the file. Offset 0 is
-    // the root's own place when a table header opens the file.
     offset = container.type === 'TOMLTable'
       ? text.indexOf('\n', container.key.range[1]) + 1 || text.length
       : root.body.find((node) => node.type === 'TOMLTable')?.range[0] ?? text.length;
