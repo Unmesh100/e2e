@@ -91,8 +91,9 @@ export async function runAssertStep(
   const normalized = validateInstruction(assertion, 'agent.assert');
   const { projected, templates } = validateParams(options?.params, 'agent.assert', runtime.config);
   const agent = runtime.select(options?.agent);
-  const vision = resolveVision(options?.vision);
-  if (options?.vision !== undefined && agent.executor.vision !== true) {
+  const requestedVision = options?.vision;
+  const vision = resolveVision(requestedVision);
+  if (requestedVision !== undefined && agent.executor.vision !== true) {
     throw new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',
       `agent.assert vision (options.vision) is not supported with the executor ${JSON.stringify(agent.executor.name)}: the executor decides what its model sees`,
@@ -108,7 +109,7 @@ export async function runAssertStep(
     defaultFailureCode: 'ASSERTION_FAILED',
     ...assertionLimits(options, agent.config),
     ...(options?.screenshot === undefined ? {} : { screenshot: options.screenshot }),
-    ...(vision === false && agent.customExecutor ? {} : { vision }),
+    ...(vision === false && agent.customExecutor && requestedVision === undefined ? {} : { vision }),
   }, agent);
 }
 
