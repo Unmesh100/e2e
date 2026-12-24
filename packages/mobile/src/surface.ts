@@ -1640,7 +1640,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (known !== undefined) {
       if (read === undefined) return known;
       if (!sameScreen(read, known)) {
-        if (!allowProbe) return known;
+        if (!allowProbe) return read;
         const probed = await this.probeViewport(signal, budget);
         if (probed !== undefined && !sameScreen(read, probed)) return known;
       }

@@ -358,6 +358,25 @@ describe('observation', () => {
     }
   });
 
+  it('reports a changed viewport from an incomplete snapshot without probing with a screenshot', async () => {
+    const h = harness();
+    let shots = 0;
+    h.fake.respond('capture.screenshot', () => {
+      shots += 1;
+      return { logicalWidth: 390, logicalHeight: 844 };
+    });
+    await openHandle(h);
+    expect((await h.handle.observe!({}, operation())).viewport).toEqual({ width: 390, height: 844 });
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [{ ref: '@e1', type: 'application', label: 'Resized', rect: { x: 0, y: 0, width: 430, height: 700 } }],
+      truncated: true,
+    }));
+    const changed = await h.handle.observe!({}, operation());
+    expect(changed.truncated).toBe(true);
+    expect(changed.viewport).toEqual({ width: 430, height: 700 });
+    expect(shots).toBe(0);
+  });
+
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
     const h = harness();
     h.fake.respond('capture.screenshot', (args) => {
