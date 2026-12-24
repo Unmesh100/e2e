@@ -15,10 +15,13 @@ export interface ProjectedNode {
   readonly onKeyboard: boolean;
 }
 
+export type ViewportSource = 'reported' | 'screen' | 'bounds';
+
 export interface ProjectedSnapshot {
   readonly roots: readonly SemanticNode[];
   readonly index: readonly ProjectedNode[];
   readonly viewport: ViewportSize | undefined;
+  readonly viewportSource: ViewportSource | undefined;
   readonly refsGeneration: number | undefined;
 }
 
@@ -456,7 +459,10 @@ export function projectSnapshot(
     readonly keyboard?: Rect | undefined;
   },
 ): ProjectedSnapshot {
-  const viewport = options.viewport ?? viewportOf(raw);
+  const measured = options.viewport === undefined ? undefined : { viewport: options.viewport, source: 'reported' as const };
+  const derived = measured ?? viewportEvidence(raw);
+  const viewport = derived?.viewport;
+  const viewportSource = derived?.source;
   const parents = parentPositions(raw);
   const echoes = echoedLinks(raw, parents);
   const echoedTexts = new Set(echoes.values());
@@ -546,7 +552,7 @@ export function projectSnapshot(
   const rootNodes = roots
     .filter((position) => !isSystemBar(raw[position] as RawNode, viewport, () => displayOnly(position)))
     .map((position) => build(position, undefined, false));
-  return { roots: rootNodes, index, viewport, refsGeneration: options.refsGeneration };
+  return { roots: rootNodes, index, viewport, viewportSource, refsGeneration: options.refsGeneration };
 }
 
 function keyboardSide(
@@ -579,8 +585,12 @@ function quoteTerm(value: string): string {
 }
 
 export function viewportOf(raw: readonly RawNode[]): ViewportSize | undefined {
+  return viewportEvidence(raw)?.viewport;
+}
+
+function viewportEvidence(raw: readonly RawNode[]): { readonly viewport: ViewportSize; readonly source: ViewportSource } | undefined {
   const screen = screenOf(raw);
-  if (screen !== undefined) return screen;
+  if (screen !== undefined) return { viewport: screen, source: 'screen' };
   let width = 0;
   let height = 0;
   for (const node of raw) {
@@ -588,7 +598,7 @@ export function viewportOf(raw: readonly RawNode[]): ViewportSize | undefined {
     width = Math.max(width, node.rect.x + node.rect.width);
     height = Math.max(height, node.rect.y + node.rect.height);
   }
-  return width > 0 && height > 0 ? { width, height } : undefined;
+  return width > 0 && height > 0 ? { viewport: { width, height }, source: 'bounds' } : undefined;
 }
 
 function screenOf(raw: readonly RawNode[]): ViewportSize | undefined {

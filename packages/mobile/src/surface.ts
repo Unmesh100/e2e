@@ -164,6 +164,7 @@ type ProjectedScreen = ProjectedSnapshot & {
   readonly originUnknown: boolean;
   readonly screen: ViewportSize | undefined;
   readonly screenReported: boolean;
+  readonly screenProven: boolean;
   readonly density: number | undefined;
   readonly read: ScreenRead;
 };
@@ -212,6 +213,7 @@ interface NodeBinding {
   readonly refsGeneration: number | undefined;
   readonly originUnknown: boolean;
   readonly captureViewport: ViewportSize | undefined;
+  readonly captureViewportProven: boolean;
   readonly takesText: boolean;
   readonly ordinal: number;
   readonly lookalikes: number;
@@ -252,14 +254,19 @@ function sameInputPolicy(before: SemanticNode, after: SemanticNode): boolean {
     before.states?.hidden === after.states?.hidden;
 }
 
+function sameSize(a: ViewportSize, b: ViewportSize): boolean {
+  const near = (x: number, y: number): boolean => Math.abs(x - y) < 1;
+  return near(a.width, b.width) && near(a.height, b.height);
+}
+
 function sameScreen(a: ViewportSize, b: ViewportSize): boolean {
   const near = (x: number, y: number): boolean => Math.abs(x - y) < 1;
-  return (near(a.width, b.width) && near(a.height, b.height)) || (near(a.width, b.height) && near(a.height, b.width));
+  return sameSize(a, b) || (near(a.width, b.height) && near(a.height, b.width));
 }
 
 function turnedScreen(a: ViewportSize, b: ViewportSize): boolean {
   const near = (x: number, y: number): boolean => Math.abs(x - y) < 1;
-  return near(a.width, b.height) && near(a.height, b.width) && !(near(a.width, b.width) && near(a.height, b.height));
+  return near(a.width, b.height) && near(a.height, b.width) && !sameSize(a, b);
 }
 
 function centreOf(rect: Rect): { x: number; y: number } {
@@ -577,6 +584,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private knownViewport: ViewportSize | undefined;
 
   private knownViewportReported = false;
+  private knownViewportProven = false;
 
   constructor(
     readonly options: MobileOptions<Platform>,
@@ -1160,6 +1168,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.installedApp = undefined;
     this.knownViewport = undefined;
     this.knownViewportReported = false;
+    this.knownViewportProven = false;
     this.localeToRestore = undefined;
     let closing: Promise<void> | undefined;
     const close = (): void => {
@@ -1587,17 +1596,28 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
   }
 
-  private learnScreen(read: ViewportSize | undefined, reported: boolean): { screen: ViewportSize | undefined; reported: boolean } {
+  private learnScreen(
+    read: ViewportSize | undefined,
+    reported: boolean,
+    readProven: boolean,
+  ): { screen: ViewportSize | undefined; reported: boolean; proven: boolean } {
     const before = this.knownViewport;
     if (this.options.platform === 'ios') {
-      if (read !== undefined && (before === undefined || sameScreen(read, before))) this.knownViewport = read;
-      return { screen: read, reported };
+      if (read === undefined || (before !== undefined && !sameScreen(read, before))) {
+        return { screen: read, reported, proven: readProven };
+      }
+      const carried = before !== undefined && sameSize(read, before) && this.knownViewportProven;
+      this.knownViewport = read;
+      this.knownViewportProven = readProven || carried;
+      return { screen: read, reported, proven: this.knownViewportProven };
     }
     if (read !== undefined && (reported || before === undefined || (this.knownViewportReported ? turnedScreen(read, before) : sameScreen(read, before)))) {
+      const carried = before !== undefined && sameSize(read, before) && this.knownViewportProven;
       this.knownViewport = read;
       this.knownViewportReported = reported;
+      this.knownViewportProven = readProven || carried;
     }
-    return { screen: this.knownViewport, reported: this.knownViewportReported };
+    return { screen: this.knownViewport, reported: this.knownViewportReported, proven: this.knownViewportProven };
   }
 
   private project(raw: Capture, keyboardCheck = false): ProjectedScreen {
@@ -1610,13 +1630,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
-    const { screen, reported } = this.learnScreen(projection.viewport, raw.viewport !== undefined);
+    const screenReported = raw.viewport !== undefined;
+    const screenProven = screenReported || projection.viewportSource === 'screen';
+    const { screen, reported, proven } = this.learnScreen(projection.viewport, screenReported, screenProven);
     const keyboardOn = this.knownViewport ?? screen;
     const projected = {
       ...projection,
       originUnknown: raw.warnings?.includes(ORIGIN_WARNING) === true,
       screen,
       screenReported: reported,
+      screenProven: proven,
       density: raw.coordinates?.unit === 'dp' ? raw.coordinates.pixelDensity : undefined,
       read: {
         startedAt: raw.startedAt,
@@ -1634,16 +1657,26 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return projected;
   }
 
-  private async viewportFor(read: ViewportSize | undefined, signal: AbortSignal, budget: InputBudget): Promise<ViewportSize> {
+  private async viewportFor(
+    read: ViewportSize | undefined,
+    signal: AbortSignal,
+    budget: InputBudget,
+    readProven: boolean,
+  ): Promise<ViewportSize> {
     if (read !== undefined && this.options.platform === 'android') return read;
     const known = this.knownViewport;
     if (known !== undefined) {
       if (read === undefined) return known;
+      let validated = false;
       if (!sameScreen(read, known)) {
         const probed = await this.probeViewport(signal, budget);
         if (probed !== undefined && !sameScreen(read, probed)) return known;
+        if (probed === undefined && !readProven) return known;
+        validated = probed !== undefined;
       }
+      const proven = readProven || validated || (sameSize(read, known) && this.knownViewportProven);
       this.knownViewport = read;
+      this.knownViewportProven = proven;
       return read;
     }
     const probed = await this.probeViewport(signal, budget);
@@ -1655,6 +1688,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       );
     }
     this.knownViewport = probed;
+    this.knownViewportProven = true;
     return probed;
   }
 
@@ -1675,7 +1709,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async viewport(operation: EngineCall, budget: InputBudget): Promise<ViewportSize> {
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
-    const { width, height } = this.shownViewport(await this.viewportFor(projected.screen, operation.signal, budget));
+    const { width, height } = this.shownViewport(await this.viewportFor(projected.screen, operation.signal, budget, projected.screenProven));
     return { width, height };
   }
 
@@ -1685,7 +1719,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
-    const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
+    const viewport = await this.viewportFor(projected.screen, operation.signal, budget, projected.screenProven);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);
@@ -1757,7 +1791,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         retryable: false,
       });
     }
-    const screen = await this.viewportFor(entry.captureViewport, operation.signal, budget);
+    const screen = await this.viewportFor(entry.captureViewport, operation.signal, budget, entry.captureViewportProven);
     const width = Math.min(rect.x + rect.width, screen.width) - Math.max(rect.x, 0);
     const height = Math.min(rect.y + rect.height, screen.height) - Math.max(rect.y, 0);
     return { intersects: width > 0 && height > 0 };
@@ -1804,6 +1838,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       controlRef: control.ref,
       originUnknown: snapshot.originUnknown,
       captureViewport: snapshot.screen,
+      captureViewportProven: snapshot.screenProven,
       takesText: mayTakeText(entry.node),
       ordinal: place?.ordinal ?? -1,
       lookalikes: place?.group.length ?? 0,
@@ -2482,7 +2517,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
       const { raw } = reading;
       const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
-      const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
+      const learned = this.learnScreen(projected.viewport, raw.viewport !== undefined, projected.viewportSource === 'reported' || projected.viewportSource === 'screen');
+      const viewport = await this.viewportFor(learned.screen, signal, input, learned.proven);
       const top = keyboardTop(raw, viewport);
       if (top === undefined) {
         throw new EngineError(
@@ -2650,13 +2686,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (secure === undefined) {
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
     }
+    const scale = secure.length === 0 ? undefined : this.maskScale(projected, this.knownViewport);
+    if (secure.length > 0 && scale === undefined) {
+      throw new ConfigurationError('POLICY_DENIED', 'the snapshot reports no screen viewport or window bounds, so the secure fields on it can\'t be placed to mask them; the screenshot is withheld');
+    }
     const shot = await this.rawScreenshot(operation.signal, {}, budget);
     if (secure.length > 0 && densityChanged(projected, shot.density)) {
       throw new EngineError('ENGINE_FAILURE', 'the display density changed between the screen capture and the screenshot, so the secure fields on it can\'t be placed to mask them; screenshot withheld', {
         retryable: false,
       });
     }
-    const masked = await redactSecure(shot.data, secure, this.maskScale(projected, this.knownViewport));
+    const masked = await redactSecure(shot.data, secure, scale);
     if (masked === undefined) {
       throw new EngineError('ENGINE_FAILURE', 'the screenshot could not be read to mask the secure fields on screen; screenshot withheld', {
         retryable: false,
@@ -2680,6 +2720,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   ): Promise<{ pixels?: ObservationPixels; masked: number } | undefined> {
     const secure = secureBounds(projected);
     if (secure === undefined) return { masked: 0 };
+    const maskScale = secure.length === 0 ? undefined : this.maskScale(projected, viewport);
+    if (secure.length > 0 && maskScale === undefined) return { masked: 0 };
     let shot: { data: Uint8Array; density: number | undefined };
     try {
       shot = await this.rawScreenshot(operation.signal, capture, budget);
@@ -2688,7 +2730,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       return undefined;
     }
     if (secure.length > 0 && densityChanged(projected, shot.density)) return { masked: 0 };
-    const redacted = await redactSecure(shot.data, secure, this.maskScale(projected, viewport));
+    const redacted = await redactSecure(shot.data, secure, maskScale);
     if (operation.signal.aborted) throw new EngineError('CANCELLED', 'screenshot cancelled', { retryable: false });
     if (redacted === undefined) return undefined;
     if (redacted === 'size-mismatch') return { masked: 0 };
@@ -2699,10 +2741,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     };
   }
 
-  private maskScale(projected: ProjectedScreen, viewport: ViewportSize | undefined): PointScale {
+  private maskScale(projected: ProjectedScreen, viewport: ViewportSize | undefined): PointScale | undefined {
     if (this.options.coordinates === 'px') return { physical: projected.screen };
     const screen = projected.screenReported ? projected.screen : undefined;
-    if (projected.density === undefined) return { pointWidth: viewport?.width, pointHeight: viewport?.height };
+    if (projected.density === undefined) {
+      if (!this.knownViewportProven || viewport === undefined) return undefined;
+      return { pointWidth: viewport.width, pointHeight: viewport.height };
+    }
     return { density: projected.density, screen };
   }
 }
@@ -2724,9 +2769,10 @@ function densityChanged(projected: ProjectedScreen, density: number | undefined)
 async function redactSecure(
   data: Uint8Array,
   secure: readonly Rect[],
-  scale: PointScale,
+  scale: PointScale | undefined,
 ): Promise<{ data: Uint8Array; masked: number } | 'size-mismatch' | undefined> {
   if (secure.length === 0) return { data, masked: 0 };
+  if (scale === undefined) return undefined;
   try {
     const masked = await maskPng(data, secure, scale);
     return masked === 'size-mismatch' ? masked : { data: masked, masked: secure.length };

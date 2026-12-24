@@ -287,6 +287,33 @@ describe('observation', () => {
     expect(h.fake.methods().filter((method) => method === 'capture.screenshot')).toHaveLength(screenshots);
   });
 
+  it('withholds a screenshot with a secure field when the viewport comes only from node bounds', async () => {
+    const h = harness();
+    let shots = 0;
+    h.fake.respond('capture.screenshot', (args) => {
+      shots += 1;
+      writeFileSync((args as { path: string }).path, encodePng({ width: 390, height: 844, channels: 4, pixels: new Uint8Array(390 * 844 * 4).fill(255) }));
+      return { path: (args as { path: string }).path };
+    });
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [
+        { ref: 'e1', index: 0, depth: 0, type: 'SecureTextField', label: 'Password', password: true, rect: { x: 100, y: 200, width: 100, height: 40 } },
+      ],
+    }));
+    await openHandle(h);
+
+    const observation = await h.handle.observe!({ pixels: true }, operation());
+    expect(observation.pixels).toBeUndefined();
+    expect(observation.maskedRegionCount).toBe(0);
+    expect(named(observation.root, 'Password')).toMatchObject({ role: 'textbox', inputPurpose: 'password', states: { secure: true } });
+    await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({
+      category: 'configuration',
+      code: 'POLICY_DENIED',
+      message: expect.stringContaining('no screen viewport or window bounds'),
+    });
+    expect(shots).toBe(0);
+  });
+
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
     const h = harness();
     h.fake.respond('capture.screenshot', (args) => {
