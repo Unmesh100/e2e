@@ -1603,15 +1603,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   ): { screen: ViewportSize | undefined; reported: boolean; proven: boolean } {
     const before = this.knownViewport;
     if (this.options.platform === 'ios') {
-      if (read === undefined || (before !== undefined && !sameScreen(read, before))) {
-        return { screen: read, reported, proven: readProven };
+      if (read === undefined) return { screen: read, reported, proven: readProven };
+      if (before !== undefined && !sameScreen(read, before)) {
+        if (this.knownViewportProven || !readProven) return { screen: read, reported, proven: readProven };
       }
       const carried = before !== undefined && sameSize(read, before) && this.knownViewportProven;
       this.knownViewport = read;
       this.knownViewportProven = readProven || carried;
       return { screen: read, reported, proven: this.knownViewportProven };
     }
-    if (read !== undefined && (reported || before === undefined || (this.knownViewportReported ? turnedScreen(read, before) : sameScreen(read, before)))) {
+    if (read === undefined) return { screen: this.knownViewport, reported: this.knownViewportReported, proven: this.knownViewportProven };
+    const replacesUnproven = readProven && !this.knownViewportProven;
+    let adopt = reported || before === undefined || replacesUnproven;
+    if (before !== undefined && (this.knownViewportReported ? turnedScreen(read, before) : sameScreen(read, before))) adopt = true;
+    if (adopt) {
       const carried = before !== undefined && sameSize(read, before) && this.knownViewportProven;
       this.knownViewport = read;
       this.knownViewportReported = reported;

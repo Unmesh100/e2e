@@ -2,4 +2,4 @@
 "@e2e-dev/mobile": patch
 ---
 
-Withhold mobile screenshots and observation pixels whose secure fields have no reported viewport or screen window bounds to place their masks.
+Withhold mobile screenshots and observation pixels when a secure field must be masked using a viewport derived only from the visible nodes' bounds.

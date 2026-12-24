@@ -292,7 +292,7 @@ describe('observation', () => {
     let shots = 0;
     h.fake.respond('capture.screenshot', (args) => {
       shots += 1;
-      writeFileSync((args as { path: string }).path, encodePng({ width: 390, height: 844, channels: 4, pixels: new Uint8Array(390 * 844 * 4).fill(255) }));
+      writeFileSync((args as { path: string }).path, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
       return { path: (args as { path: string }).path };
     });
     h.fake.respond('capture.snapshot', () => ({
@@ -312,6 +312,19 @@ describe('observation', () => {
       message: expect.stringContaining('no screen viewport or window bounds'),
     });
     expect(shots).toBe(0);
+
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [
+        { ref: 'e1', index: 0, depth: 0, type: 'application', label: 'Bank', rect: { x: 0, y: 0, width: 390, height: 844 } },
+        { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'SecureTextField', label: 'Password', rect: { x: 100, y: 200, width: 100, height: 40 } },
+      ],
+    }));
+    const shot = await h.handle.artifacts!.screenshot({}, operation());
+    const image = decodePng(new Uint8Array(await shot.arrayBuffer()));
+    const pixel = (x: number, y: number) => [...image.pixels.subarray((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3)];
+    expect(pixel(75, 110)).toEqual([0, 0, 0]);
+    expect(pixel(25, 25)).toEqual([255, 255, 255]);
+    expect(shots).toBe(1);
   });
 
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
