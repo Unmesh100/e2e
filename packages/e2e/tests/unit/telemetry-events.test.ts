@@ -392,7 +392,9 @@ describe('telemetry events', () => {
 
   it('folds secret-matching and non-token platforms, engines, models, and MCP clients to other', () => {
     const secret = 'private-telemetry-id-8f3a2c';
+    const splitSecret = 'vendor/model-key-8f3a2c1d';
     registerProviderKey('telemetry.probe', secret);
+    registerProviderKey('telemetry.split', splitSecret);
     const report = sampleReport();
     const homegrown = report.run.targets[1]!;
     (homegrown as { platform: string }).platform = secret;
@@ -410,6 +412,19 @@ describe('telemetry events', () => {
       model_provider: 'vendor',
       model_id: 'other',
     });
+    (first as { model: { provider: string; model: string } }).model = {
+      provider: 'openrouter',
+      model: splitSecret,
+    };
+    expect(runCompletedEvent(report, RUN).properties).toMatchObject({
+      model_gateway: 'openrouter',
+      model_provider: 'other',
+      model_id: 'other',
+    });
+    (first as { model: { provider: string; model: string } }).model = {
+      provider: 'openrouter',
+      model: `vendor/${secret}`,
+    };
     const event = runCompletedEvent(report, RUN);
     expect(JSON.stringify(event)).not.toContain(secret);
     expect(mcpSessionEvent(

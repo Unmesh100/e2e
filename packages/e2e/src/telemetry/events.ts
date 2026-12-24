@@ -116,9 +116,15 @@ export function upgradeCompletedEvent(outcome: UpgradeOutcome): TelemetryEvent {
 }
 
 function splitModel(model: { readonly provider: string; readonly model: string }): { provider: string; id: string } {
+  if (matchesSecret(model.model)) return { provider: 'other', id: 'other' };
   const separator = model.model.indexOf('/');
   if (separator <= 0) return { provider: telemetryName(model.provider), id: model.model };
   return { provider: telemetryName(model.model.slice(0, separator)), id: model.model.slice(separator + 1) };
+}
+
+function matchesSecret(value: string): boolean {
+  const redacted = processSecrets.redact(value);
+  return redacted !== value && /^<secret:[A-Za-z0-9_.-]+>$/u.test(redacted);
 }
 
 function engineLabel(engine: { readonly name: string; readonly version: string }): string {
