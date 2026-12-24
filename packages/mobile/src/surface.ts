@@ -2615,12 +2615,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return new Blob([masked.data.slice()], { type: 'image/png' });
   }
 
-  private rawScreenshot(signal: AbortSignal, capture: ScreenshotCapture, budget: InputBudget): Promise<{ data: Uint8Array; density: number | undefined }> {
+  private rawScreenshot(signal: AbortSignal, capture: ScreenshotCapture, budget: InputBudget): Promise<{ data: Uint8Array; density: number | undefined; logical: ViewportSize | undefined }> {
     return this.captureScreenshot(
       signal,
       async (shot, file) => ({
         data: new Uint8Array(readFileSync(shot.path ?? file)),
         density: shot.coordinates?.unit === 'dp' ? shot.coordinates.pixelDensity : undefined,
+        logical: logicalScreenSize(shot),
       }),
       capture,
       budget,
@@ -2657,18 +2658,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (secure === undefined) {
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
     }
-    if (secure.length > 0 && projected.screen !== undefined && this.knownViewport !== undefined) {
-      if (!sameScreen(projected.screen, this.knownViewport)) {
-        throw new ConfigurationError('POLICY_DENIED', 'the screen viewport changed from the one last established, so the secure fields on the screenshot can\'t be placed to mask them; screenshot withheld');
-      }
-    }
     const shot = await this.rawScreenshot(operation.signal, {}, budget);
+    let viewport = this.knownViewport;
+    if (secure.length > 0 && projected.screen !== undefined && viewport !== undefined && !sameScreen(projected.screen, viewport)) {
+      const corroborated = corroborateViewport(projected.screen, viewport, shot.logical);
+      if (corroborated === undefined) {
+        throw new ConfigurationError('POLICY_DENIED', 'the screenshot doesn\'t corroborate the snapshot viewport or the last established viewport, so the secure fields on it can\'t be placed to mask them; screenshot withheld');
+      }
+      viewport = corroborated;
+      this.knownViewport = viewport;
+    }
     if (secure.length > 0 && densityChanged(projected, shot.density)) {
       throw new EngineError('ENGINE_FAILURE', 'the display density changed between the screen capture and the screenshot, so the secure fields on it can\'t be placed to mask them; screenshot withheld', {
         retryable: false,
       });
     }
-    const masked = await redactSecure(shot.data, secure, this.maskScale(projected, this.knownViewport));
+    const masked = await redactSecure(shot.data, secure, this.maskScale(projected, viewport));
     if (masked === undefined) {
       throw new EngineError('ENGINE_FAILURE', 'the screenshot could not be read to mask the secure fields on screen; screenshot withheld', {
         retryable: false,
@@ -2732,6 +2737,13 @@ function secureBounds(projected: ProjectedSnapshot): readonly Rect[] | undefined
 
 function densityChanged(projected: ProjectedScreen, density: number | undefined): boolean {
   return density !== undefined && density !== projected.density;
+}
+
+function corroborateViewport(projected: ViewportSize, known: ViewportSize, logical: ViewportSize | undefined): ViewportSize | undefined {
+  if (logical === undefined) return undefined;
+  if (sameScreen(projected, logical)) return projected;
+  if (sameScreen(known, logical)) return known;
+  return undefined;
 }
 
 async function redactSecure(

@@ -358,13 +358,15 @@ describe('observation', () => {
     }
   });
 
-  it('keeps the known viewport for an incomplete snapshot and withholds a changed screenshot until it is established', async () => {
+  it('keeps the known viewport for an incomplete snapshot and corroborates a changed screenshot viewport', async () => {
     const h = harness();
     let shots = 0;
+    let logicalWidth = 400;
+    let logicalHeight = 800;
     h.fake.respond('capture.screenshot', (args) => {
       shots += 1;
       writeFileSync((args as { path: string }).path, encodePng({ width: 215, height: 350, channels: 4, pixels: new Uint8Array(215 * 350 * 4).fill(255) }));
-      return { path: (args as { path: string }).path, logicalWidth: 430, logicalHeight: 700 };
+      return { path: (args as { path: string }).path, logicalWidth, logicalHeight };
     });
     await openHandle(h);
     expect((await h.handle.observe!({}, operation())).viewport).toEqual({ width: 390, height: 844 });
@@ -388,18 +390,41 @@ describe('observation', () => {
     await expect(h.handle.artifacts!.screenshot({}, operation())).rejects.toMatchObject({
       category: 'configuration',
       code: 'POLICY_DENIED',
-      message: expect.stringContaining('screen viewport changed'),
+      message: expect.stringContaining('doesn\'t corroborate'),
     });
-    expect(shots).toBe(0);
-
-    expect((await h.handle.observe!({}, operation())).viewport).toEqual({ width: 430, height: 700 });
     expect(shots).toBe(1);
+
+    logicalWidth = 430;
+    logicalHeight = 700;
     const shot = await h.handle.artifacts!.screenshot({}, operation());
     const image = decodePng(new Uint8Array(await shot.arrayBuffer()));
     const pixel = (x: number, y: number) => [...image.pixels.subarray((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3)];
     expect(pixel(75, 110)).toEqual([0, 0, 0]);
     expect(pixel(25, 25)).toEqual([255, 255, 255]);
     expect(shots).toBe(2);
+  });
+
+  it('masks an artifact screenshot of a shrunk complete snapshot with the established viewport', async () => {
+    const h = harness();
+    let shots = 0;
+    h.fake.respond('capture.screenshot', (args) => {
+      shots += 1;
+      writeFileSync((args as { path: string }).path, encodePng({ width: 195, height: 422, channels: 4, pixels: new Uint8Array(195 * 422 * 4).fill(255) }));
+      return { path: (args as { path: string }).path, logicalWidth: 390, logicalHeight: 844 };
+    });
+    await openHandle(h);
+    expect((await h.handle.observe!({}, operation())).viewport).toEqual({ width: 390, height: 844 });
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      viewport: { width: 130, height: 281.33 },
+      snapshotQuality: { state: 'healthy' },
+    }));
+    const shot = await h.handle.artifacts!.screenshot({}, operation());
+    const image = decodePng(new Uint8Array(await shot.arrayBuffer()));
+    const pixel = (x: number, y: number) => [...image.pixels.subarray((y * image.width + x) * image.channels, (y * image.width + x) * image.channels + 3)];
+    expect(pixel(100, 145)).toEqual([0, 0, 0]);
+    expect(pixel(100, 120)).toEqual([255, 255, 255]);
+    expect(shots).toBe(1);
   });
 
   it('masks a secure field on a screenshot that came back turned 90 degrees from the screen', async () => {
