@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineService, server } from '../../src/index.ts';
 import type { McpSessionSummary } from '../../src/session/usage.ts';
@@ -387,6 +388,43 @@ describe('telemetry events', () => {
 
     (first as { model: { model: string } }).model.model = 'accounts/acme/models/custom';
     expect(runCompletedEvent(report, RUN).properties['model_id']).toBe('other');
+  });
+
+  it('folds secret-matching and non-token platforms, engines, models, and MCP clients to other', () => {
+    const secret = 'private-telemetry-id-8f3a2c';
+    registerProviderKey('telemetry.probe', secret);
+    const report = sampleReport();
+    const homegrown = report.run.targets[1]!;
+    (homegrown as { platform: string }).platform = secret;
+    (homegrown as { engine: { name: string } }).engine.name = secret;
+    const [first] = report.run.results[0]!.attempts[0]!.steps;
+    (first as { model: { provider: string; model: string } }).model = {
+      provider: 'my provider (prod)',
+      model: `vendor/${secret}`,
+    };
+    const properties = runCompletedEvent(report, RUN).properties;
+    expect(properties).toMatchObject({
+      platforms: ['other', 'web'],
+      engines: ['other', 'playwright@0.6.1'],
+      model_gateway: 'other',
+      model_provider: 'vendor',
+      model_id: 'other',
+    });
+    const event = runCompletedEvent(report, RUN);
+    expect(JSON.stringify(event)).not.toContain(secret);
+    expect(mcpSessionEvent(
+      {
+        outcome: 'closed', endedBy: 'agent', openErrorCode: undefined, platform: secret, engine: { name: secret, version: '1.0.0' },
+        headed: false, attached: false, durationMs: 1, concurrent: 1, toolCalls: new Map(), projectToolCalls: 0,
+        failedCalls: 0, errorCodes: new Map(),
+      },
+      { name: secret, version: `1.${secret}` },
+    ).properties).toMatchObject({
+      client: 'other',
+      client_version: 'other',
+      platform: 'other',
+      engine: 'other',
+    });
   });
 
   it('reports which config features a run used by count and option id, never a name the project chose', () => {

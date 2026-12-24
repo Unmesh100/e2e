@@ -117,8 +117,8 @@ export function upgradeCompletedEvent(outcome: UpgradeOutcome): TelemetryEvent {
 
 function splitModel(model: { readonly provider: string; readonly model: string }): { provider: string; id: string } {
   const separator = model.model.indexOf('/');
-  if (separator <= 0) return { provider: model.provider, id: model.model };
-  return { provider: plainToken(model.model.slice(0, separator)), id: model.model.slice(separator + 1) };
+  if (separator <= 0) return { provider: telemetryName(model.provider), id: model.model };
+  return { provider: telemetryName(model.model.slice(0, separator)), id: model.model.slice(separator + 1) };
 }
 
 function engineLabel(engine: { readonly name: string; readonly version: string }): string {
@@ -340,8 +340,8 @@ export function runCompletedEvent(report: Report1Document, context: RunContext):
       attempts_total: attempts.reduce((total, count) => total + count, 0),
       tests_retried: attempts.filter((count) => count > 1).length,
       targets: run.targets.length,
-      platforms: unique(run.targets.map((target) => plainToken(target.platform))),
-      engines: unique(run.targets.map((target) => engineLabel(target.engine))),
+      platforms: unique(run.targets.map((target) => telemetryName(target.platform))),
+      engines: unique(run.targets.map((target) => unsecret(engineLabel(target.engine), 'other'))),
       steps_total: steps.length,
       ...Object.fromEntries(
         STEP_KINDS.map((kind): [string, number] => [`steps_${kind}`, steps.filter((step) => step.kind === kind).length]),
@@ -358,9 +358,9 @@ export function runCompletedEvent(report: Report1Document, context: RunContext):
       ...testsByCacheTier(tests),
       agent_steps_vision: steps.filter((step) => step.visionInput === true).length,
       agent_actions: agentActions(steps),
-      model_gateway: first?.provider ?? null,
-      model_provider: firstModel?.provider ?? null,
-      model_id: firstModel === undefined ? null : plainToken(firstModel.id),
+      model_gateway: first === undefined ? null : telemetryName(first.provider),
+      model_provider: firstModel === undefined ? null : telemetryName(firstModel.provider),
+      model_id: firstModel === undefined ? null : telemetryName(firstModel.id),
       model_calls: models.reduce((total, model) => total + model.calls, 0),
       ...modelCallsByApi(steps),
       model_tokens: run.usage.modelTokens,
@@ -387,8 +387,8 @@ export function mcpSessionEvent(summary: McpSessionSummary, client: McpClient | 
   return {
     name: EVENT_MCP_SESSION,
     properties: {
-      client: client === undefined ? null : plainToken(client.name),
-      client_version: client === undefined ? null : plainToken(client.version),
+      client: client === undefined ? null : telemetryName(client.name),
+      client_version: client === undefined ? null : telemetryName(client.version),
       ...sessionProperties(summary),
     },
   };
@@ -400,6 +400,10 @@ export function liveSessionEvent(summary: McpSessionSummary): TelemetryEvent {
 
 function unsecret(value: string, fallback: string): string {
   return processSecrets.redact(value) === value ? value : fallback;
+}
+
+function telemetryName(value: string): string {
+  return unsecret(plainToken(value), 'other');
 }
 
 function sessionProperties(summary: McpSessionSummary): Record<string, JsonValue> {
