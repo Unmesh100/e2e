@@ -202,6 +202,29 @@ describe('the app log', () => {
     await expect.poll(async () => (await context.app.errors.snapshot()).map(({ name }) => name)).toEqual(['Crash']);
   });
 
+  it('keeps outside local-file and opaque child-frame logs and errors out while keeping same-site frames', async () => {
+    const outside = path.join(tempFolder(), 'outside.html');
+    writeFileSync(outside, `<title>Outside</title><script>console.error('outside-child-line'); setTimeout(() => { throw new Error('outside-child-error'); }, 0);</script>`);
+    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'index.html')));`, {}, {
+      files: {
+        'index.html': `<title>App</title>
+          <iframe src="inside.html"></iframe>
+          <iframe src="file://${outside}"></iframe>
+          <iframe src="data:text/html,<script>console.error('data-child-line'); setTimeout(() => { throw new Error('data-child-error'); }, 0)</script>"></iframe>
+          <script>console.error('app-line'); setTimeout(() => { throw new Error('app-error'); }, 20);</script>`,
+        'inside.html': `<title>Inside</title><script>console.error('inside-child-line'); setTimeout(() => { throw new Error('inside-child-error'); }, 10);</script>`,
+      },
+    });
+    await context.app.open();
+
+    await expect.poll(async () => (await context.app.errors.snapshot()).map(({ message }) => message)).toEqual(expect.arrayContaining(['app-error', 'inside-child-error']));
+    const logs = (await context.app.logs.snapshot()).map(({ text }) => text);
+    expect(logs).toEqual(expect.arrayContaining(['app-line', 'inside-child-line']));
+    expect(logs).not.toContain('outside-child-line');
+    expect(logs).not.toContain('data-child-line');
+    expect((await context.app.errors.snapshot()).map(({ message }) => message)).not.toEqual(expect.arrayContaining(['outside-child-error', 'data-child-error']));
+  });
+
   it('reports a crashed window as an error in app.errors', async () => {
     await using context = await launchApp(LOADED);
     await context.app.open();
