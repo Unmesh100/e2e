@@ -1640,7 +1640,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (known !== undefined) {
       if (read === undefined) return known;
       if (!sameScreen(read, known)) {
-        if (!allowProbe) return read;
+        if (!allowProbe) return known;
         const probed = await this.probeViewport(signal, budget);
         if (probed !== undefined && !sameScreen(read, probed)) return known;
       }
@@ -2656,6 +2656,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const secure = secureBounds(projected);
     if (secure === undefined) {
       throw new ConfigurationError('POLICY_DENIED', 'a secure field on screen has no bounds to mask, so the screenshot is withheld');
+    }
+    if (secure.length > 0 && projected.screen !== undefined && this.knownViewport !== undefined) {
+      if (!sameScreen(projected.screen, this.knownViewport)) {
+        throw new ConfigurationError('POLICY_DENIED', 'the screen viewport changed from the one last established, so the secure fields on the screenshot can\'t be placed to mask them; screenshot withheld');
+      }
     }
     const shot = await this.rawScreenshot(operation.signal, {}, budget);
     if (secure.length > 0 && densityChanged(projected, shot.density)) {
