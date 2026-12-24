@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import * as cli from '../../../src/oauth/cli.ts';
 import { OAuthError } from '../../../src/oauth/errors.ts';
 import { login } from '../../../src/oauth/login.ts';
@@ -111,6 +112,31 @@ describe('e2e models', () => {
     out.length = 0;
     expect(await cli.runModels('spacexsi', quietIo(out), async () => [])).toBe(0);
     expect(out.join('')).toBe('SpaceXSI (spacexsi): no models listed\n');
+  });
+
+  it('redacts provider tokens from model metadata and errors, including split by terminal controls', async () => {
+    const token = 'oauth-access-token-5f2c9a71d3e84b60';
+    registerProviderKey('vendor.access-token', token);
+    vi.stubEnv('E2E_OAUTH_CREDENTIALS', JSON.stringify({ spacexsi: { access: token, refresh: '', expires: 0 } }));
+    const split = `${token.slice(0, 13)}\u001b[31m${token.slice(13)}`;
+    const out: string[] = [];
+    expect(
+      await cli.runModels('spacexsi', quietIo(out), async () => [
+        { id: `model-${token}`, name: 'Model', detail: `use ${token}` },
+        { id: 'split', detail: `use ${split}` },
+      ]),
+    ).toBe(0);
+    expect(out.join('')).not.toContain(token);
+    expect(out.join('')).toContain('<secret:vendor.access-token>');
+
+    out.length = 0;
+    expect(
+      await cli.runModels('spacexsi', quietIo(out), async () => {
+        throw new OAuthError('FLOW_FAILED', `vendor rejected ${token} and ${split}`);
+      }),
+    ).toBe(1);
+    expect(out.join('')).not.toContain(token);
+    expect(out.join('')).toContain('<secret:vendor.access-token>');
   });
 
   it.each(['spacexai', 'grok'])('takes %s as an alias of spacexsi', async (alias) => {

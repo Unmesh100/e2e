@@ -30,7 +30,7 @@ const ErrorBodySchema = z
   .catch({});
 
 export function vendorText(text: string): string {
-  return sanitizeText(processSecrets.redact(text)).slice(0, 200);
+  return processSecrets.redact(sanitizeText(processSecrets.redact(text))).slice(0, 200);
 }
 
 export async function describeResponse(response: Response): Promise<string> {

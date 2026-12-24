@@ -47,6 +47,15 @@ describe('describeResponse and a token the vendor quotes back', () => {
   const token = 'oauth-access-token-5f2c9a71d3e84b60';
   const padding = 'x'.repeat(190);
 
+  it('redacts a token split by terminal control sequences before stripping them', async () => {
+    const splitToken = 'oauth-access-token-5f2c9a71d3e84b60';
+    registerProviderKey('vendor.access-token', splitToken);
+    const split = `${splitToken.slice(0, 13)}\u001b[31m${splitToken.slice(13)}`;
+    const described = await describeResponse(reply(split));
+    expect(described).toBe('400: <secret:vendor.access-token>');
+    expect(described).not.toContain('oauth-access');
+  });
+
   it('redacts the token before cutting a body that is not JSON', async () => {
     registerProviderKey('vendor.access-token', token);
     const described = await describeResponse(reply(`${padding}${token} trailing`));

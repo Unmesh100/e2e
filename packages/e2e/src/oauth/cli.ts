@@ -1,6 +1,7 @@
 import * as clack from '@clack/prompts';
 import pc from 'picocolors';
 import { sanitizeText } from '@e2e-dev/core/lib/internal/errors';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { spawnBrowserCommand } from '../internal/open-browser.ts';
 import { browserCommand } from './browser.ts';
 import { OAuthError } from './errors.ts';
@@ -90,9 +91,9 @@ export async function runModels(providerId: string | undefined, io: CliIo = defa
 
 function printModels(io: CliIo, id: ProviderId, models: readonly SubscriptionModel[]): void {
   const clean = models.map((model) => ({
-    id: sanitizeText(model.id),
-    ...(model.name === undefined ? {} : { name: sanitizeText(model.name) }),
-    ...(model.detail === undefined ? {} : { detail: sanitizeText(model.detail) }),
+    id: cleanText(model.id),
+    ...(model.name === undefined ? {} : { name: cleanText(model.name) }),
+    ...(model.detail === undefined ? {} : { detail: cleanText(model.detail) }),
   }));
   const count = clean.length === 0 ? 'no models listed' : `${clean.length} model${clean.length === 1 ? '' : 's'}`;
   const heading = `${getProvider(id).name} (${id}): ${count}`;
@@ -140,8 +141,12 @@ async function pickProvider(io: CliIo, message: string, stored: Map<ProviderId, 
   return choice;
 }
 
+function cleanText(text: string): string {
+  return processSecrets.redact(sanitizeText(processSecrets.redact(text)));
+}
+
 function say(io: CliIo, kind: 'success' | 'info' | 'error', text: string): void {
-  const message = sanitizeText(text);
+  const message = cleanText(text);
   if (!io.isTTY) {
     (kind === 'error' ? io.stderr : io.stdout).write(`${message}\n`);
     return;
@@ -155,7 +160,7 @@ async function report(io: CliIo, run: () => Promise<number | undefined>): Promis
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     if (cause instanceof OAuthError && cause.code === 'CANCELLED') {
-      const text = sanitizeText(message);
+      const text = cleanText(message);
       if (io.isTTY) clack.cancel(text);
       else io.stderr.write(`${text}\n`);
       return 130;
@@ -193,7 +198,7 @@ function describeExpiry(expires: number | undefined): string {
 }
 
 function oneLine(text: string): string {
-  return sanitizeText(text).replace(/\s*\n\s*/g, ' ');
+  return cleanText(text).replace(/\s*\n\s*/g, ' ');
 }
 
 function terminalCallbacks(providerName: string, io: CliIo, signal: AbortSignal) {
@@ -218,8 +223,9 @@ function terminalCallbacks(providerName: string, io: CliIo, signal: AbortSignal)
       spinner?.start('Waiting for the sign-in to finish');
     },
     onProgress(message) {
-      if (spinner === undefined) io.stdout.write(`${message}\n`);
-      else spinner.message(message);
+      const clean = cleanText(message);
+      if (spinner === undefined) io.stdout.write(`${clean}\n`);
+      else spinner.message(clean);
     },
     async onPrompt(prompt) {
       spinner?.stop('Waiting for your input');
@@ -233,9 +239,10 @@ function terminalCallbacks(providerName: string, io: CliIo, signal: AbortSignal)
   return {
     callbacks,
     done(message: string) {
+      const clean = cleanText(message);
       spinner?.stop('Signed in');
-      if (io.isTTY) clack.outro(message);
-      else io.stdout.write(`${message}\n`);
+      if (io.isTTY) clack.outro(clean);
+      else io.stdout.write(`${clean}\n`);
     },
     failed() {
       spinner?.stop('Sign-in failed');
